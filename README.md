@@ -1,36 +1,54 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# FO Network Management — Frontend (`my-app`)
 
-## Getting Started
+Antarmuka web (Next.js 16 + React 19 + Tailwind CSS v4) untuk sistem manajemen & pemetaan jaringan fiber optik yang terintegrasi dengan backend **[ErwanSNR/fo-network](https://github.com/ErwanSNR/fo-network)**.
 
-First, run the development server:
+## Struktur Folder
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+```
+my-app/
+├── app/
+│   ├── globals.css              # Gaya global Tailwind v4 & aturan native <dialog>
+│   ├── layout.tsx               # Root layout berbahasa Indonesia
+│   └── page.tsx                 # Halaman utama pengatur seluruh modul
+├── components/
+│   ├── cables/
+│   │   ├── CablesView.tsx       # Daftar, Tambah, Edit & Update Kabel
+│   │   └── CoreMatrixModal.tsx  # Matriks Tube & Core individual (USED/FREE/RESERVED/DAMAGED)
+│   ├── connections/
+│   │   └── ConnectionsView.tsx  # Sambungan Kabel (Splice) dengan dropdown Cables + Circuit & Client
+│   ├── layout/
+│   │   ├── AppShell.tsx         # Navigasi modul, ringkasan metrik & status koneksi API
+│   │   └── LoginModal.tsx       # Login JWT ke backend fo-network atau Mode Demo Lokal
+│   ├── sites/
+│   │   └── SitesView.tsx        # Manajemen Site (opsi CLOSURE, Alamat, Latitude, Longitude) & Closure
+│   ├── topology/
+│   │   └── TopologyView.tsx     # Visualisasi interaktif endpoint GET /topology
+│   ├── tracing/
+│   │   └── NetTracingView.tsx   # Net Tracing (Antar Site, Per Core, Circuit, Dampak Gangguan)
+│   └── ui/
+│       ├── ModalDialog.tsx      # Komponen modal native <dialog>
+│       ├── StatusBadge.tsx      # Badge status Core, SiteType, dan CableType
+│       └── ToastBanner.tsx      # Notifikasi umpan balik pengguna
+└── lib/
+    ├── api-client.ts            # Klien API terpadu (Backend Live / Mode Demo Lokal)
+    ├── demo-store.ts            # Penyimpanan & simulasi graf lokal (seed data fo-network)
+    ├── fiber-colors.ts          # Standar 12 warna serat optik TIA-598
+    └── types.ts                 # Tipe TypeScript selaras dengan schema & DTO backend
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+## Menjalankan Aplikasi
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+1. Salin `.env.example` ke `.env.local` dan sesuaikan URL backend bila perlu:
+   ```env
+   NEXT_PUBLIC_API_URL=http://localhost:3000/api/v1
+   ```
+   *(Catatan: Jika backend `fo-network` berjalan di port `3000`, jalankan frontend di port `3001` dengan `npx next dev -p 3001`)*
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
-
-## Learn More
-
-To learn more about Next.js, take a look at the following resources:
-
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+2. Jalankan mode pengembangan:
+   ```bash
+   npm run dev -- -p 3001
+   ```
+3. Buka di browser, lalu gunakan tombol **Pengaturan API** di kanan atas untuk:
+   - **Login ke Backend Live** (`editor@fonetwork.local` / `password123` atau akun ADMIN Anda), atau
+   - Menggunakan **Mode Demo Lokal** untuk menguji seluruh fitur secara langsung tanpa database MySQL.
+"# fonetwerok" 
