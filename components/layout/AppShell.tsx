@@ -14,7 +14,7 @@ interface AppShellProps {
   user: AuthUser;
   stats: {
     sites: number;
-    closures: number;
+    closureSites: number;
     cables: number;
     splices: number;
     circuits: number;
@@ -27,7 +27,7 @@ interface AppShellProps {
 
 const NAV_ITEMS: { id: NavSection; label: string; desc: string }[] = [
   { id: 'topology', label: 'Topologi Jaringan', desc: 'Visualisasi API /topology' },
-  { id: 'sites', label: 'Site & Closure', desc: 'Tipe Closure, Alamat & GPS' },
+  { id: 'sites', label: 'Site', desc: 'Lokasi POP, ODC, ODP & Closure' },
   { id: 'cables', label: 'Kabel & Core', desc: 'Edit Kabel & Status Core' },
   { id: 'connections', label: 'Connection (Splice)', desc: 'Sambungan Kabel & Circuit' },
   { id: 'tracing', label: 'Net Tracing', desc: 'Lacak Jalur & Dampak' },
@@ -372,14 +372,17 @@ export function AppShell({
 
         {/* Ringkasan Metrik Singkat */}
         <div className="mx-auto w-full max-w-7xl px-4 pt-5 sm:px-6">
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
             <div className="rounded-2xl border border-slate-200 bg-white px-4 py-3 shadow-2xs">
               <div className="text-[11px] font-medium text-slate-500">Total Site</div>
-              <div className="mt-0.5 text-xl font-bold text-slate-900">{stats.sites}</div>
-            </div>
-            <div className="rounded-2xl border border-slate-200 bg-white px-4 py-3 shadow-2xs">
-              <div className="text-[11px] font-medium text-slate-500">Total Closure</div>
-              <div className="mt-0.5 text-xl font-bold text-amber-700">{stats.closures}</div>
+              <div className="mt-0.5 flex items-baseline gap-2">
+                <span className="text-xl font-bold text-slate-900">{stats.sites}</span>
+                {stats.closureSites > 0 ? (
+                  <span className="text-[11px] font-medium text-amber-700">
+                    ({stats.closureSites} Closure)
+                  </span>
+                ) : null}
+              </div>
             </div>
             <div className="rounded-2xl border border-slate-200 bg-white px-4 py-3 shadow-2xs">
               <div className="text-[11px] font-medium text-slate-500">Total Kabel</div>
@@ -389,7 +392,7 @@ export function AppShell({
               <div className="text-[11px] font-medium text-slate-500">Sambungan (Splice)</div>
               <div className="mt-0.5 text-xl font-bold text-emerald-700">{stats.splices}</div>
             </div>
-            <div className="rounded-2xl border border-slate-200 bg-white px-4 py-3 shadow-2xs col-span-2 sm:col-span-1">
+            <div className="rounded-2xl border border-slate-200 bg-white px-4 py-3 shadow-2xs">
               <div className="text-[11px] font-medium text-slate-500">Circuit Layanan</div>
               <div className="mt-0.5 text-xl font-bold text-indigo-700">{stats.circuits}</div>
             </div>

@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import { apiClient, type ApiClientConfig } from '@/lib/api-client';
-import type { Closure, Site, SiteType } from '@/lib/types';
+import type { Site, SiteType } from '@/lib/types';
 import { ModalDialog } from '../ui/ModalDialog';
 import { SiteTypeBadge } from '../ui/StatusBadge';
 
@@ -18,7 +18,6 @@ const SITE_TYPES: { value: SiteType; label: string }[] = [
 interface SitesViewProps {
   apiConfig: ApiClientConfig;
   sites: Site[];
-  closures: Closure[];
   canEdit: boolean;
   onRefresh: () => Promise<void>;
   onNotify: (type: 'success' | 'error' | 'info', text: string) => void;
@@ -27,12 +26,10 @@ interface SitesViewProps {
 export function SitesView({
   apiConfig,
   sites,
-  closures,
   canEdit,
   onRefresh,
   onNotify,
 }: SitesViewProps) {
-  const [subTab, setSubTab] = useState<'sites' | 'closures'>('sites');
   const [search, setSearch] = useState('');
   const [typeFilter, setTypeFilter] = useState<string>('');
 
@@ -45,20 +42,10 @@ export function SitesView({
   const [siteLat, setSiteLat] = useState('');
   const [siteLng, setSiteLng] = useState('');
   const [savingSite, setSavingSite] = useState(false);
-
-  // Modal Closure
-  const [closureModalOpen, setClosureModalOpen] = useState(false);
-  const [editingClosure, setEditingClosure] = useState<Closure | null>(null);
-  const [clCode, setClCode] = useState('');
-  const [clName, setClName] = useState('');
-  const [clType, setClType] = useState('DOME');
-  const [clSiteId, setClSiteId] = useState('');
-  const [clLat, setClLat] = useState('');
-  const [clLng, setClLng] = useState('');
-  const [clNote, setClNote] = useState('');
-  const [savingClosure, setSavingClosure] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
 
   const openCreateSite = () => {
+    setFormError(null);
     setEditingSite(null);
     setSiteName('');
     setSiteType('BUILDING');
@@ -69,6 +56,7 @@ export function SitesView({
   };
 
   const openEditSite = (site: Site) => {
+    setFormError(null);
     setEditingSite(site);
     setSiteName(site.name);
     setSiteType(site.type);
@@ -78,10 +66,16 @@ export function SitesView({
     setSiteModalOpen(true);
   };
 
+  const showError = (msg: string) => {
+    setFormError(msg);
+    onNotify('error', msg);
+  };
+
   const handleSaveSite = async (e: React.FormEvent) => {
     e.preventDefault();
+    setFormError(null);
     if (!siteName.trim()) {
-      onNotify('error', 'Nama site wajib diisi.');
+      showError('Nama site wajib diisi.');
       return;
     }
 
@@ -89,11 +83,11 @@ export function SitesView({
     const lngVal = siteLng.trim() === '' ? undefined : Number(siteLng);
 
     if (latVal !== undefined && (Number.isNaN(latVal) || latVal < -90 || latVal > 90)) {
-      onNotify('error', 'Latitude harus berupa angka antara -90 hingga 90.');
+      showError('Latitude harus berupa angka antara -90 hingga 90.');
       return;
     }
     if (lngVal !== undefined && (Number.isNaN(lngVal) || lngVal < -180 || lngVal > 180)) {
-      onNotify('error', 'Longitude harus berupa angka antara -180 hingga 180.');
+      showError('Longitude harus berupa angka antara -180 hingga 180.');
       return;
     }
 
@@ -116,7 +110,7 @@ export function SitesView({
       setSiteModalOpen(false);
       await onRefresh();
     } catch (err) {
-      onNotify('error', err instanceof Error ? err.message : 'Gagal menyimpan data site.');
+      showError(err instanceof Error ? err.message : 'Gagal menyimpan data site.');
     } finally {
       setSavingSite(false);
     }
@@ -133,85 +127,6 @@ export function SitesView({
     }
   };
 
-  const openCreateClosure = () => {
-    setEditingClosure(null);
-    setClCode('');
-    setClName('');
-    setClType('DOME');
-    setClSiteId('');
-    setClLat('');
-    setClLng('');
-    setClNote('');
-    setClosureModalOpen(true);
-  };
-
-  const openEditClosure = (cl: Closure) => {
-    setEditingClosure(cl);
-    setClCode(cl.code);
-    setClName(cl.name);
-    setClType(cl.closureType ?? 'DOME');
-    setClSiteId(cl.siteId ? String(cl.siteId) : '');
-    setClLat(cl.latitude != null ? String(cl.latitude) : '');
-    setClLng(cl.longitude != null ? String(cl.longitude) : '');
-    setClNote(cl.locationNote ?? '');
-    setClosureModalOpen(true);
-  };
-
-  const handleSaveClosure = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!clCode.trim() || !clName.trim()) {
-      onNotify('error', 'Kode dan nama closure wajib diisi.');
-      return;
-    }
-    const latVal = clLat.trim() === '' ? undefined : Number(clLat);
-    const lngVal = clLng.trim() === '' ? undefined : Number(clLng);
-    if (latVal !== undefined && (Number.isNaN(latVal) || latVal < -90 || latVal > 90)) {
-      onNotify('error', 'Latitude closure harus antara -90 hingga 90.');
-      return;
-    }
-    if (lngVal !== undefined && (Number.isNaN(lngVal) || lngVal < -180 || lngVal > 180)) {
-      onNotify('error', 'Longitude closure harus antara -180 hingga 180.');
-      return;
-    }
-
-    setSavingClosure(true);
-    try {
-      const payload = {
-        code: clCode.trim(),
-        name: clName.trim(),
-        closureType: clType.trim() || undefined,
-        siteId: clSiteId ? Number(clSiteId) : undefined,
-        latitude: latVal,
-        longitude: lngVal,
-        locationNote: clNote.trim() || undefined,
-      };
-      if (editingClosure) {
-        await apiClient.updateClosure(apiConfig, editingClosure.id, payload);
-        onNotify('success', `Closure "${payload.code}" berhasil diperbarui.`);
-      } else {
-        await apiClient.createClosure(apiConfig, payload);
-        onNotify('success', `Closure "${payload.code}" berhasil ditambahkan.`);
-      }
-      setClosureModalOpen(false);
-      await onRefresh();
-    } catch (err) {
-      onNotify('error', err instanceof Error ? err.message : 'Gagal menyimpan data closure.');
-    } finally {
-      setSavingClosure(false);
-    }
-  };
-
-  const handleDeleteClosure = async (cl: Closure) => {
-    if (!window.confirm(`Hapus closure "${cl.code} - ${cl.name}"?`)) return;
-    try {
-      await apiClient.deleteClosure(apiConfig, cl.id);
-      onNotify('success', `Closure "${cl.code}" berhasil dihapus.`);
-      await onRefresh();
-    } catch (err) {
-      onNotify('error', err instanceof Error ? err.message : 'Gagal menghapus closure.');
-    }
-  };
-
   const filteredSites = sites.filter((s) => {
     if (typeFilter && s.type !== typeFilter) return false;
     if (!search.trim()) return true;
@@ -223,62 +138,26 @@ export function SitesView({
     );
   });
 
-  const filteredClosures = closures.filter((c) => {
-    if (!search.trim()) return true;
-    const q = search.toLowerCase();
-    return (
-      c.code.toLowerCase().includes(q) ||
-      c.name.toLowerCase().includes(q) ||
-      (c.locationNote ?? '').toLowerCase().includes(q)
-    );
-  });
-
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="text-xl font-bold text-slate-900">Manajemen Site &amp; Closure</h2>
+          <h2 className="text-xl font-bold text-slate-900">Manajemen Site</h2>
           <p className="text-sm text-slate-600">
-            Kelola titik lokasi (termasuk opsi tipe <span className="font-semibold">CLOSURE</span>), alamat lengkap, serta koordinat Latitude &amp; Longitude.
+            Kelola seluruh titik lokasi (POP, ODC, ODP, Building, Customer, dan{' '}
+            <span className="font-semibold">CLOSURE</span>), alamat lengkap, serta koordinat Latitude &amp; Longitude.
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
-          <div className="inline-flex rounded-xl border border-slate-200 bg-white p-1 shadow-xs">
-            <button
-              type="button"
-              onClick={() => setSubTab('sites')}
-              className={`rounded-lg px-3.5 py-1.5 text-sm font-medium transition-colors ${
-                subTab === 'sites'
-                  ? 'bg-slate-900 text-white'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              Daftar Site ({sites.length})
-            </button>
-            <button
-              type="button"
-              onClick={() => setSubTab('closures')}
-              className={`rounded-lg px-3.5 py-1.5 text-sm font-medium transition-colors ${
-                subTab === 'closures'
-                  ? 'bg-slate-900 text-white'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              Titik Closure ({closures.length})
-            </button>
-          </div>
-
-          {canEdit ? (
-            <button
-              type="button"
-              onClick={subTab === 'sites' ? openCreateSite : openCreateClosure}
-              className="rounded-xl bg-blue-600 px-4 py-2 text-sm font-semibold text-white shadow-xs hover:bg-blue-700 transition-colors"
-            >
-              + {subTab === 'sites' ? 'Tambah Site' : 'Tambah Closure'}
-            </button>
-          ) : null}
-        </div>
+        {canEdit ? (
+          <button
+            type="button"
+            onClick={openCreateSite}
+            className="rounded-xl bg-blue-600 px-4 py-2 text-sm font-semibold text-white shadow-xs hover:bg-blue-700 transition-colors"
+          >
+            + Tambah Site
+          </button>
+        ) : null}
       </div>
 
       {/* Filter bar */}
@@ -287,195 +166,127 @@ export function SitesView({
           type="search"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
-          placeholder={
-            subTab === 'sites'
-              ? 'Cari nama site, tipe, atau alamat...'
-              : 'Cari kode closure, nama, atau catatan lokasi...'
-          }
+          placeholder="Cari nama site, tipe (mis. CLOSURE), atau alamat..."
           className="min-w-[240px] flex-1 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:bg-white focus:outline-none"
         />
-        {subTab === 'sites' ? (
-          <select
-            aria-label="Filter tipe site"
-            value={typeFilter}
-            onChange={(e) => setTypeFilter(e.target.value)}
-            className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-800 focus:border-blue-500 focus:bg-white focus:outline-none"
-          >
-            <option value="">Semua Tipe Site</option>
-            {SITE_TYPES.map((t) => (
-              <option key={t.value} value={t.value}>
-                {t.value}
-              </option>
-            ))}
-          </select>
-        ) : null}
+        <select
+          aria-label="Filter tipe site"
+          value={typeFilter}
+          onChange={(e) => setTypeFilter(e.target.value)}
+          className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-800 focus:border-blue-500 focus:bg-white focus:outline-none"
+        >
+          <option value="">Semua Tipe Site</option>
+          {SITE_TYPES.map((t) => (
+            <option key={t.value} value={t.value}>
+              {t.value}
+            </option>
+          ))}
+        </select>
       </div>
 
-      {subTab === 'sites' ? (
-        <div
-          tabIndex={0}
-          role="region"
-          aria-label="Tabel daftar site"
-          className="table-scroll-region rounded-2xl border border-slate-200 bg-white shadow-xs"
-        >
-          <table className="w-full border-collapse text-left text-sm">
-            <thead className="sticky top-0 z-10 bg-slate-50 text-xs font-semibold uppercase tracking-wider text-slate-600">
-              <tr className="border-b border-slate-200">
-                <th className="px-4 py-3">Nama Site</th>
-                <th className="px-4 py-3">Tipe Site</th>
-                <th className="px-4 py-3">Alamat</th>
-                <th className="px-4 py-3">Latitude</th>
-                <th className="px-4 py-3">Longitude</th>
-                <th className="px-4 py-3 text-right">Aksi</th>
+      <div
+        tabIndex={0}
+        role="region"
+        aria-label="Tabel daftar site"
+        className="table-scroll-region rounded-2xl border border-slate-200 bg-white shadow-xs"
+      >
+        <table className="w-full border-collapse text-left text-sm">
+          <thead className="sticky top-0 z-10 bg-slate-50 text-xs font-semibold uppercase tracking-wider text-slate-600">
+            <tr className="border-b border-slate-200">
+              <th className="px-4 py-3">Nama Site</th>
+              <th className="px-4 py-3">Tipe Site</th>
+              <th className="px-4 py-3">Alamat</th>
+              <th className="px-4 py-3">Latitude</th>
+              <th className="px-4 py-3">Longitude</th>
+              <th className="px-4 py-3 text-right">Aksi</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-100">
+            {filteredSites.length === 0 ? (
+              <tr>
+                <td colSpan={6} className="px-4 py-8 text-center text-slate-500">
+                  Belum ada data site yang sesuai filter.
+                </td>
               </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {filteredSites.length === 0 ? (
-                <tr>
-                  <td colSpan={6} className="px-4 py-8 text-center text-slate-500">
-                    Belum ada data site yang sesuai filter.
+            ) : (
+              filteredSites.map((site) => (
+                <tr key={site.id} className="hover:bg-slate-50/70">
+                  <td className="px-4 py-3 font-semibold text-slate-900">
+                    <div>{site.name}</div>
+                    <div className="text-xs font-normal text-slate-400">ID #{site.id}</div>
                   </td>
-                </tr>
-              ) : (
-                filteredSites.map((site) => (
-                  <tr key={site.id} className="hover:bg-slate-50/70">
-                    <td className="px-4 py-3 font-semibold text-slate-900">
-                      <div>{site.name}</div>
-                      <div className="text-xs font-normal text-slate-400">ID #{site.id}</div>
-                    </td>
-                    <td className="px-4 py-3">
-                      <SiteTypeBadge type={site.type} />
-                    </td>
-                    <td className="px-4 py-3 text-slate-700 max-w-xs">
-                      {site.address ? (
-                        <span>{site.address}</span>
-                      ) : (
-                        <span className="italic text-slate-400">Belum diisi</span>
-                      )}
-                    </td>
-                    <td className="px-4 py-3 font-mono text-xs text-slate-700">
-                      {site.latitude !== null && site.latitude !== undefined ? (
-                        site.latitude
-                      ) : (
-                        <span className="text-slate-400">-</span>
-                      )}
-                    </td>
-                    <td className="px-4 py-3 font-mono text-xs text-slate-700">
-                      {site.longitude !== null && site.longitude !== undefined ? (
-                        site.longitude
-                      ) : (
-                        <span className="text-slate-400">-</span>
-                      )}
-                    </td>
-                    <td className="px-4 py-3 text-right">
-                      <div className="inline-flex items-center gap-1.5">
-                        {canEdit ? (
-                          <>
-                            <button
-                              type="button"
-                              onClick={() => openEditSite(site)}
-                              className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100"
-                            >
-                              Ubah
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleDeleteSite(site)}
-                              className="rounded-lg border border-rose-200 px-2.5 py-1 text-xs font-medium text-rose-700 hover:bg-rose-50"
-                            >
-                              Hapus
-                            </button>
-                          </>
-                        ) : (
-                          <span className="text-xs text-slate-400">Hanya Lihat</span>
-                        )}
-                      </div>
-                    </td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
-      ) : (
-        <div
-          tabIndex={0}
-          role="region"
-          aria-label="Tabel daftar closure"
-          className="table-scroll-region rounded-2xl border border-slate-200 bg-white shadow-xs"
-        >
-          <table className="w-full border-collapse text-left text-sm">
-            <thead className="sticky top-0 z-10 bg-slate-50 text-xs font-semibold uppercase tracking-wider text-slate-600">
-              <tr className="border-b border-slate-200">
-                <th className="px-4 py-3">Kode</th>
-                <th className="px-4 py-3">Nama Closure</th>
-                <th className="px-4 py-3">Tipe</th>
-                <th className="px-4 py-3">Site Induk</th>
-                <th className="px-4 py-3">Koordinat (Lat, Lng)</th>
-                <th className="px-4 py-3">Catatan Lokasi</th>
-                <th className="px-4 py-3 text-right">Aksi</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {filteredClosures.length === 0 ? (
-                <tr>
-                  <td colSpan={7} className="px-4 py-8 text-center text-slate-500">
-                    Belum ada data closure.
+                  <td className="px-4 py-3">
+                    <SiteTypeBadge type={site.type} />
                   </td>
-                </tr>
-              ) : (
-                filteredClosures.map((cl) => (
-                  <tr key={cl.id} className="hover:bg-slate-50/70">
-                    <td className="px-4 py-3 font-mono font-semibold text-amber-700">{cl.code}</td>
-                    <td className="px-4 py-3 font-medium text-slate-900">{cl.name}</td>
-                    <td className="px-4 py-3 text-slate-600">{cl.closureType || '-'}</td>
-                    <td className="px-4 py-3 text-slate-600">
-                      {cl.site ? cl.site.name : <span className="text-slate-400">Mandiri</span>}
-                    </td>
-                    <td className="px-4 py-3 font-mono text-xs text-slate-700">
-                      {cl.latitude != null && cl.longitude != null
-                        ? `${cl.latitude}, ${cl.longitude}`
-                        : '-'}
-                    </td>
-                    <td className="px-4 py-3 text-slate-600">{cl.locationNote || '-'}</td>
-                    <td className="px-4 py-3 text-right">
+                  <td className="px-4 py-3 text-slate-700 max-w-xs">
+                    {site.address ? (
+                      <span>{site.address}</span>
+                    ) : (
+                      <span className="italic text-slate-400">Belum diisi</span>
+                    )}
+                  </td>
+                  <td className="px-4 py-3 font-mono text-xs text-slate-700">
+                    {site.latitude !== null && site.latitude !== undefined ? (
+                      site.latitude
+                    ) : (
+                      <span className="text-slate-400">-</span>
+                    )}
+                  </td>
+                  <td className="px-4 py-3 font-mono text-xs text-slate-700">
+                    {site.longitude !== null && site.longitude !== undefined ? (
+                      site.longitude
+                    ) : (
+                      <span className="text-slate-400">-</span>
+                    )}
+                  </td>
+                  <td className="px-4 py-3 text-right">
+                    <div className="inline-flex items-center gap-1.5">
                       {canEdit ? (
-                        <div className="inline-flex items-center gap-1.5">
+                        <>
                           <button
                             type="button"
-                            onClick={() => openEditClosure(cl)}
+                            onClick={() => openEditSite(site)}
                             className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100"
                           >
                             Ubah
                           </button>
                           <button
                             type="button"
-                            onClick={() => handleDeleteClosure(cl)}
+                            onClick={() => handleDeleteSite(site)}
                             className="rounded-lg border border-rose-200 px-2.5 py-1 text-xs font-medium text-rose-700 hover:bg-rose-50"
                           >
                             Hapus
                           </button>
-                        </div>
+                        </>
                       ) : (
                         <span className="text-xs text-slate-400">Hanya Lihat</span>
                       )}
-                    </td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
-      )}
+                    </div>
+                  </td>
+                </tr>
+              ))
+            )}
+          </tbody>
+        </table>
+      </div>
 
       {/* Modal Tambah / Edit Site */}
       <ModalDialog
         open={siteModalOpen}
         onClose={() => setSiteModalOpen(false)}
         title={editingSite ? `Edit Site: ${editingSite.name}` : 'Tambah Site Baru'}
-        subtitle="Pilih Tipe Site (termasuk Closure) serta lengkapi informasi alamat dan koordinat lokasi."
+        subtitle="Pilih Tipe Site (termasuk CLOSURE) serta lengkapi informasi alamat dan koordinat lokasi."
       >
         <form onSubmit={handleSaveSite} className="space-y-4">
+          {formError ? (
+            <div
+              role="alert"
+              className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-medium text-rose-800"
+            >
+              {formError}
+            </div>
+          ) : null}
+
           <div>
             <label htmlFor="site-name" className="block text-sm font-medium text-slate-700">
               Nama Site <span className="text-rose-600">*</span>
@@ -486,7 +297,10 @@ export function SitesView({
               required
               autoFocus
               value={siteName}
-              onChange={(e) => setSiteName(e.target.value)}
+              onChange={(e) => {
+                setSiteName(e.target.value);
+                setFormError(null);
+              }}
               placeholder="Contoh: POP Utama / Closure Simpang Lima"
               className="mt-1 w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm focus:border-blue-500 focus:outline-none"
             />
@@ -542,7 +356,10 @@ export function SitesView({
                   min={-90}
                   max={90}
                   value={siteLat}
-                  onChange={(e) => setSiteLat(e.target.value)}
+                  onChange={(e) => {
+                    setSiteLat(e.target.value);
+                    setFormError(null);
+                  }}
                   placeholder="-7.9797"
                   className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 font-mono text-sm focus:border-blue-500 focus:outline-none"
                 />
@@ -560,7 +377,10 @@ export function SitesView({
                   min={-180}
                   max={180}
                   value={siteLng}
-                  onChange={(e) => setSiteLng(e.target.value)}
+                  onChange={(e) => {
+                    setSiteLng(e.target.value);
+                    setFormError(null);
+                  }}
                   placeholder="112.6304"
                   className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 font-mono text-sm focus:border-blue-500 focus:outline-none"
                 />
@@ -583,147 +403,6 @@ export function SitesView({
               className="rounded-xl bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
             >
               {savingSite ? 'Menyimpan...' : editingSite ? 'Simpan Perubahan' : 'Simpan Site'}
-            </button>
-          </div>
-        </form>
-      </ModalDialog>
-
-      {/* Modal Tambah / Edit Closure */}
-      <ModalDialog
-        open={closureModalOpen}
-        onClose={() => setClosureModalOpen(false)}
-        title={editingClosure ? `Edit Closure: ${editingClosure.code}` : 'Tambah Closure Baru'}
-        subtitle="Closure digunakan sebagai titik sambungan kabel (splice) di lapangan."
-      >
-        <form onSubmit={handleSaveClosure} className="space-y-4">
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <div>
-              <label htmlFor="cl-code" className="block text-sm font-medium text-slate-700">
-                Kode Closure <span className="text-rose-600">*</span>
-              </label>
-              <input
-                id="cl-code"
-                type="text"
-                required
-                autoFocus
-                value={clCode}
-                onChange={(e) => setClCode(e.target.value)}
-                placeholder="CL-003"
-                className="mt-1 w-full rounded-xl border border-slate-300 px-3.5 py-2 font-mono text-sm focus:border-blue-500 focus:outline-none"
-              />
-            </div>
-            <div>
-              <label htmlFor="cl-type" className="block text-sm font-medium text-slate-700">
-                Tipe Closure
-              </label>
-              <input
-                id="cl-type"
-                type="text"
-                value={clType}
-                onChange={(e) => setClType(e.target.value)}
-                placeholder="DOME / INLINE"
-                className="mt-1 w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm focus:border-blue-500 focus:outline-none"
-              />
-            </div>
-          </div>
-
-          <div>
-            <label htmlFor="cl-name" className="block text-sm font-medium text-slate-700">
-              Nama Closure <span className="text-rose-600">*</span>
-            </label>
-            <input
-              id="cl-name"
-              type="text"
-              required
-              value={clName}
-              onChange={(e) => setClName(e.target.value)}
-              placeholder="Closure Jl. Ahmad Yani"
-              className="mt-1 w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm focus:border-blue-500 focus:outline-none"
-            />
-          </div>
-
-          <div>
-            <label htmlFor="cl-site" className="block text-sm font-medium text-slate-700">
-              Berada di dalam Site (Opsional)
-            </label>
-            <select
-              id="cl-site"
-              value={clSiteId}
-              onChange={(e) => setClSiteId(e.target.value)}
-              className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm focus:border-blue-500 focus:outline-none"
-            >
-              <option value="">-- Tidak terikat Site (Closure Lapangan) --</option>
-              {sites.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.name} ({s.type})
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <div>
-              <label htmlFor="cl-lat" className="block text-sm font-medium text-slate-700">
-                Latitude
-              </label>
-              <input
-                id="cl-lat"
-                type="number"
-                step="any"
-                min={-90}
-                max={90}
-                value={clLat}
-                onChange={(e) => setClLat(e.target.value)}
-                placeholder="-7.974"
-                className="mt-1 w-full rounded-xl border border-slate-300 px-3.5 py-2 font-mono text-sm focus:border-blue-500 focus:outline-none"
-              />
-            </div>
-            <div>
-              <label htmlFor="cl-lng" className="block text-sm font-medium text-slate-700">
-                Longitude
-              </label>
-              <input
-                id="cl-lng"
-                type="number"
-                step="any"
-                min={-180}
-                max={180}
-                value={clLng}
-                onChange={(e) => setClLng(e.target.value)}
-                placeholder="112.631"
-                className="mt-1 w-full rounded-xl border border-slate-300 px-3.5 py-2 font-mono text-sm focus:border-blue-500 focus:outline-none"
-              />
-            </div>
-          </div>
-
-          <div>
-            <label htmlFor="cl-note" className="block text-sm font-medium text-slate-700">
-              Catatan Lokasi
-            </label>
-            <input
-              id="cl-note"
-              type="text"
-              value={clNote}
-              onChange={(e) => setClNote(e.target.value)}
-              placeholder="Dekat tiang listrik depan gedung"
-              className="mt-1 w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm focus:border-blue-500 focus:outline-none"
-            />
-          </div>
-
-          <div className="flex justify-end gap-2 pt-2">
-            <button
-              type="button"
-              onClick={() => setClosureModalOpen(false)}
-              className="rounded-xl border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
-            >
-              Batal
-            </button>
-            <button
-              type="submit"
-              disabled={savingClosure}
-              className="rounded-xl bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
-            >
-              {savingClosure ? 'Menyimpan...' : 'Simpan Closure'}
             </button>
           </div>
         </form>

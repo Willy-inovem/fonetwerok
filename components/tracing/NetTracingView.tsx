@@ -6,7 +6,6 @@ import { getFiberColorMeta } from '@/lib/fiber-colors';
 import type {
   Cable,
   Circuit,
-  Closure,
   Site,
   TraceCircuitResponse,
   TraceImpactResponse,
@@ -18,7 +17,6 @@ import { CoreStatusBadge } from '../ui/StatusBadge';
 interface NetTracingViewProps {
   apiConfig: ApiClientConfig;
   sites: Site[];
-  closures: Closure[];
   cables: Cable[];
   circuits: Circuit[];
   initialCoreId?: number | null;
@@ -187,7 +185,6 @@ function PathCard({
 export function NetTracingView({
   apiConfig,
   sites,
-  closures,
   cables,
   circuits,
   initialCoreId,
@@ -217,8 +214,9 @@ export function NetTracingView({
   const [circuitTraceResult, setCircuitTraceResult] = useState<TraceCircuitResponse | null>(null);
 
   // 4. Dampak Gangguan
-  const [impactType, setImpactType] = useState<'CABLE' | 'CLOSURE' | 'SITE'>('CLOSURE');
-  const [impactId, setImpactId] = useState(closures[0] ? String(closures[0].id) : '');
+  const [impactType, setImpactType] = useState<'CABLE' | 'SITE'>('SITE');
+  const defaultImpactSite = sites.find((s) => s.type === 'CLOSURE') ?? sites[0];
+  const [impactId, setImpactId] = useState(defaultImpactSite ? String(defaultImpactSite.id) : '');
   const [impactResult, setImpactResult] = useState<TraceImpactResponse | null>(null);
 
   const [loading, setLoading] = useState(false);
@@ -633,17 +631,15 @@ export function NetTracingView({
                 id="imp-type"
                 value={impactType}
                 onChange={(e) => {
-                  const next = e.target.value as 'CABLE' | 'CLOSURE' | 'SITE';
+                  const next = e.target.value as 'CABLE' | 'SITE';
                   setImpactType(next);
                   if (next === 'CABLE') setImpactId(cables[0] ? String(cables[0].id) : '');
-                  else if (next === 'CLOSURE') setImpactId(closures[0] ? String(closures[0].id) : '');
                   else setImpactId(sites[0] ? String(sites[0].id) : '');
                 }}
                 className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm"
               >
-                <option value="CLOSURE">CLOSURE</option>
+                <option value="SITE">SITE (termasuk Closure)</option>
                 <option value="CABLE">CABLE (Kabel Putus)</option>
-                <option value="SITE">SITE</option>
               </select>
             </div>
 
@@ -663,17 +659,11 @@ export function NetTracingView({
                         {c.code} — {c.name}
                       </option>
                     ))
-                  : impactType === 'CLOSURE'
-                    ? closures.map((cl) => (
-                        <option key={cl.id} value={cl.id}>
-                          {cl.code} — {cl.name}
-                        </option>
-                      ))
-                    : sites.map((s) => (
-                        <option key={s.id} value={s.id}>
-                          {s.name} ({s.type})
-                        </option>
-                      ))}
+                  : sites.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.name} ({s.type})
+                      </option>
+                    ))}
               </select>
             </div>
 

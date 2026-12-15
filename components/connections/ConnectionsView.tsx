@@ -7,7 +7,6 @@ import type {
   Cable,
   Circuit,
   Client,
-  Closure,
   ClosureCoresResponse,
   Site,
   Splice,
@@ -19,7 +18,6 @@ import { CoreStatusBadge } from '../ui/StatusBadge';
 interface ConnectionsViewProps {
   apiConfig: ApiClientConfig;
   splices: Splice[];
-  closures: Closure[];
   cables: Cable[];
   sites: Site[];
   clients: Client[];
@@ -32,7 +30,6 @@ interface ConnectionsViewProps {
 export function ConnectionsView({
   apiConfig,
   splices,
-  closures,
   cables,
   sites,
   clients,
@@ -61,6 +58,7 @@ export function ConnectionsView({
   const [trayNo, setTrayNo] = useState('1');
   const [note, setNote] = useState('');
   const [savingSplice, setSavingSplice] = useState(false);
+  const [spliceError, setSpliceError] = useState<string | null>(null);
 
   // Modal Tambah Circuit / Client
   const [circuitModalOpen, setCircuitModalOpen] = useState(false);
@@ -70,11 +68,19 @@ export function ConnectionsView({
   const [circClientId, setCircClientId] = useState('');
   const [circNote, setCircNote] = useState('');
   const [savingCircuit, setSavingCircuit] = useState(false);
+  const [circuitError, setCircuitError] = useState<string | null>(null);
 
   const [clientModalOpen, setClientModalOpen] = useState(false);
   const [clientName, setClientName] = useState('');
   const [clientSiteId, setClientSiteId] = useState('');
   const [savingClient, setSavingClient] = useState(false);
+  const [clientError, setClientError] = useState<string | null>(null);
+
+  const closureSites = sites.filter((s) => s.type === 'CLOSURE');
+  const spliceLocationOptions =
+    closureSites.length > 0
+      ? [...closureSites, ...sites.filter((s) => s.type !== 'CLOSURE')]
+      : sites;
 
   // Muat daftar kabel & core yang berujung di Closure terpilih setiap kali Closure berubah
   useEffect(() => {
@@ -118,7 +124,9 @@ export function ConnectionsView({
   }, [spliceModalOpen, selectedClosureId, apiConfig, onNotify]);
 
   const openCreateSplice = () => {
-    const defaultClosure = closures[0] ? String(closures[0].id) : '';
+    const defaultSite = closureSites[0] ?? sites[0];
+    const defaultClosure = defaultSite ? String(defaultSite.id) : '';
+    setSpliceError(null);
     setClosureCoresData(null);
     setLoadingClosureCores(Boolean(defaultClosure));
     setSelectedClosureId(defaultClosure);
@@ -153,20 +161,29 @@ export function ConnectionsView({
 
   const handleSaveSplice = async (e: React.FormEvent) => {
     e.preventDefault();
+    setSpliceError(null);
     if (!selectedClosureId) {
-      onNotify('error', 'Pilih lokasi Closure terlebih dahulu.');
+      const msg = 'Pilih lokasi Site Closure terlebih dahulu.';
+      setSpliceError(msg);
+      onNotify('error', msg);
       return;
     }
     if (!cableAId || !cableBId) {
-      onNotify('error', 'Pilih Kabel A dan Kabel B terlebih dahulu.');
+      const msg = 'Pilih Kabel A dan Kabel B terlebih dahulu.';
+      setSpliceError(msg);
+      onNotify('error', msg);
       return;
     }
     if (!coreAId || !coreBId) {
-      onNotify('error', 'Pilih Core A dan Core B yang akan disambungkan.');
+      const msg = 'Pilih Core A dan Core B yang akan disambungkan.';
+      setSpliceError(msg);
+      onNotify('error', msg);
       return;
     }
     if (coreAId === coreBId) {
-      onNotify('error', 'Core A dan Core B tidak boleh sama.');
+      const msg = 'Core A dan Core B tidak boleh sama.';
+      setSpliceError(msg);
+      onNotify('error', msg);
       return;
     }
 
@@ -185,7 +202,9 @@ export function ConnectionsView({
       setSpliceModalOpen(false);
       await onRefresh();
     } catch (err) {
-      onNotify('error', err instanceof Error ? err.message : 'Gagal menyimpan sambungan.');
+      const msg = err instanceof Error ? err.message : 'Gagal menyimpan sambungan.';
+      setSpliceError(msg);
+      onNotify('error', msg);
     } finally {
       setSavingSplice(false);
     }
@@ -210,12 +229,17 @@ export function ConnectionsView({
 
   const handleSaveCircuit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setCircuitError(null);
     if (!circName.trim() || !circSiteA || !circSiteB) {
-      onNotify('error', 'Nama circuit, Site A, dan Site B wajib diisi.');
+      const msg = 'Nama circuit, Site A, dan Site B wajib diisi.';
+      setCircuitError(msg);
+      onNotify('error', msg);
       return;
     }
     if (circSiteA === circSiteB) {
-      onNotify('error', 'Site A dan Site B tidak boleh sama.');
+      const msg = 'Site A dan Site B tidak boleh sama.';
+      setCircuitError(msg);
+      onNotify('error', msg);
       return;
     }
     setSavingCircuit(true);
@@ -231,7 +255,9 @@ export function ConnectionsView({
       setCircuitModalOpen(false);
       await onRefresh();
     } catch (err) {
-      onNotify('error', err instanceof Error ? err.message : 'Gagal membuat circuit.');
+      const msg = err instanceof Error ? err.message : 'Gagal membuat circuit.';
+      setCircuitError(msg);
+      onNotify('error', msg);
     } finally {
       setSavingCircuit(false);
     }
@@ -239,8 +265,11 @@ export function ConnectionsView({
 
   const handleSaveClient = async (e: React.FormEvent) => {
     e.preventDefault();
+    setClientError(null);
     if (!clientName.trim() || !clientSiteId) {
-      onNotify('error', 'Nama client dan Site wajib diisi.');
+      const msg = 'Nama client dan Site wajib diisi.';
+      setClientError(msg);
+      onNotify('error', msg);
       return;
     }
     setSavingClient(true);
@@ -253,7 +282,9 @@ export function ConnectionsView({
       setClientModalOpen(false);
       await onRefresh();
     } catch (err) {
-      onNotify('error', err instanceof Error ? err.message : 'Gagal membuat client.');
+      const msg = err instanceof Error ? err.message : 'Gagal membuat client.';
+      setClientError(msg);
+      onNotify('error', msg);
     } finally {
       setSavingClient(false);
     }
@@ -325,6 +356,7 @@ export function ConnectionsView({
               <button
                 type="button"
                 onClick={() => {
+                  setClientError(null);
                   setClientName('');
                   setClientSiteId(sites[0] ? String(sites[0].id) : '');
                   setClientModalOpen(true);
@@ -336,6 +368,7 @@ export function ConnectionsView({
               <button
                 type="button"
                 onClick={() => {
+                  setCircuitError(null);
                   setCircName('');
                   setCircSiteA(sites[0] ? String(sites[0].id) : '');
                   setCircSiteB(sites[1] ? String(sites[1].id) : '');
@@ -363,15 +396,15 @@ export function ConnectionsView({
               className="min-w-[240px] flex-1 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-sm focus:border-blue-500 focus:bg-white focus:outline-none"
             />
             <select
-              aria-label="Filter closure"
+              aria-label="Filter site atau closure"
               value={closureFilter}
               onChange={(e) => setClosureFilter(e.target.value)}
               className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm focus:border-blue-500 focus:bg-white focus:outline-none"
             >
-              <option value="">Semua Closure</option>
-              {closures.map((cl) => (
-                <option key={cl.id} value={cl.id}>
-                  {cl.code} — {cl.name}
+              <option value="">Semua Lokasi (Site / Closure)</option>
+              {spliceLocationOptions.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name} ({s.type})
                 </option>
               ))}
             </select>
@@ -408,10 +441,12 @@ export function ConnectionsView({
                     return (
                       <tr key={sp.id} className="hover:bg-slate-50/70">
                         <td className="px-4 py-3">
-                          <div className="font-mono font-bold text-amber-700">
+                          <div className="font-semibold text-slate-900">
+                            {sp.closure.name}
+                          </div>
+                          <div className="font-mono text-[11px] font-semibold text-amber-700">
                             {sp.closure.code}
                           </div>
-                          <div className="text-xs text-slate-500">{sp.closure.name}</div>
                         </td>
                         <td className="px-4 py-3">
                           <div className="font-mono text-xs font-bold text-blue-700">
@@ -574,9 +609,17 @@ export function ConnectionsView({
         maxWidthClass="w-[min(95vw,48rem)]"
       >
         <form onSubmit={handleSaveSplice} className="space-y-4">
+          {spliceError ? (
+            <div
+              role="alert"
+              className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-medium text-rose-800"
+            >
+              {spliceError}
+            </div>
+          ) : null}
           <div>
             <label htmlFor="sp-closure" className="block text-sm font-medium text-slate-700">
-              1. Lokasi Closure Sambungan <span className="text-rose-600">*</span>
+              1. Lokasi Titik Sambung (Site Closure) <span className="text-rose-600">*</span>
             </label>
             <select
               id="sp-closure"
@@ -588,13 +631,14 @@ export function ConnectionsView({
                 setSelectedClosureId(val);
                 setClosureCoresData(null);
                 setLoadingClosureCores(Boolean(val));
+                setSpliceError(null);
               }}
               className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm focus:border-blue-500 focus:outline-none"
             >
-              <option value="">-- Pilih Closure --</option>
-              {closures.map((cl) => (
-                <option key={cl.id} value={cl.id}>
-                  {cl.code} — {cl.name}
+              <option value="">-- Pilih Lokasi Site / Closure --</option>
+              {spliceLocationOptions.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name} ({s.type})
                 </option>
               ))}
             </select>
@@ -820,6 +864,14 @@ export function ConnectionsView({
         title="Tambah Circuit Layanan"
       >
         <form onSubmit={handleSaveCircuit} className="space-y-4">
+          {circuitError ? (
+            <div
+              role="alert"
+              className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-medium text-rose-800"
+            >
+              {circuitError}
+            </div>
+          ) : null}
           <div>
             <label htmlFor="circ-name" className="block text-sm font-medium text-slate-700">
               Nama Circuit
@@ -925,6 +977,14 @@ export function ConnectionsView({
         title="Tambah Client Baru"
       >
         <form onSubmit={handleSaveClient} className="space-y-4">
+          {clientError ? (
+            <div
+              role="alert"
+              className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-medium text-rose-800"
+            >
+              {clientError}
+            </div>
+          ) : null}
           <div>
             <label htmlFor="cln-name" className="block text-sm font-medium text-slate-700">
               Nama Client

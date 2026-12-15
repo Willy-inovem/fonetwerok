@@ -447,7 +447,7 @@ export default function ClientPortalPage() {
                               <span className="text-slate-400">➔</span>
                               <span
                                 className={`rounded-lg border px-2.5 py-1 font-semibold ${
-                                  hop.to?.type === 'CLOSURE'
+                                  hop.to?.type === 'CLOSURE' || hop.to?.siteType === 'CLOSURE'
                                     ? 'border-amber-200 bg-amber-50 text-amber-900'
                                     : 'border-emerald-200 bg-emerald-50 text-emerald-900'
                                 }`}

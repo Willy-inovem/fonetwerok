@@ -314,6 +314,8 @@ export interface UpdateCablePayload {
   code?: string;
   name?: string;
   cableType?: CableType;
+  tubeCount?: number;
+  coresPerTube?: number;
   lengthM?: number;
   installedAt?: string;
   endA?: CableEndInput;

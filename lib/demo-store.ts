@@ -63,7 +63,7 @@ interface DemoDb {
   circuits: Circuit[];
 }
 
-const STORAGE_KEY = 'fo_network_demo_db_v1';
+const STORAGE_KEY = 'fo_network_demo_db_v2';
 
 function createInitialDb(): DemoDb {
   let nextTube = 1;
@@ -147,76 +147,63 @@ function createInitialDb(): DemoDb {
     },
     {
       id: 4,
-      name: 'Site Closure Simpang Lima',
+      name: 'Closure Jl. Merdeka',
       type: 'CLOSURE',
-      address: 'Simpang Lima Jl. Merdeka Timur, Malang',
-      latitude: -7.972,
-      longitude: 112.628,
+      address: 'Tiang 12 dekat perempatan Merdeka, Malang',
+      latitude: -7.974,
+      longitude: 112.631,
+    },
+    {
+      id: 5,
+      name: 'Closure Jl. Sudirman',
+      type: 'CLOSURE',
+      address: 'Manhole depan gedung perkantoran, Malang',
+      latitude: -7.97,
+      longitude: 112.632,
     },
   ];
 
-  const closures: Closure[] = [
-    {
-      id: 1,
-      siteId: null,
-      code: 'CL-001',
-      name: 'Closure Jl. Merdeka',
-      closureType: 'DOME',
-      latitude: -7.974,
-      longitude: 112.631,
-      locationNote: 'Tiang 12 dekat perempatan Merdeka',
-    },
-    {
-      id: 2,
-      siteId: null,
-      code: 'CL-002',
-      name: 'Closure Jl. Sudirman',
-      closureType: 'DOME',
-      latitude: -7.97,
-      longitude: 112.632,
-      locationNote: 'Manhole depan gedung perkantoran',
-    },
-  ];
+  const closures: Closure[] = [];
 
   const k1 = makeCable({
     code: 'KBL-001',
-    name: 'Hotel Trio - CL-001',
+    name: 'Hotel Trio - Closure Jl. Merdeka',
     cableType: 'UNDERGROUND',
     tubeCount: 2,
     coresPerTube: 12,
     lengthM: 800,
     endA: { siteId: 1 },
-    endB: { closureId: 1 },
+    endB: { siteId: 4 },
   });
   const k2 = makeCable({
     code: 'KBL-002',
-    name: 'CL-001 - CL-002',
+    name: 'Closure Jl. Merdeka - Closure Jl. Sudirman',
     cableType: 'AERIAL',
     tubeCount: 2,
     coresPerTube: 12,
     lengthM: 2500,
-    endA: { closureId: 1 },
-    endB: { closureId: 2 },
+    endA: { siteId: 4 },
+    endB: { siteId: 5 },
   });
   const k3 = makeCable({
     code: 'KBL-003',
-    name: 'CL-002 - Kantor Pusat',
+    name: 'Closure Jl. Sudirman - Kantor Pusat',
     cableType: 'UNDERGROUND',
     tubeCount: 2,
     coresPerTube: 12,
     lengthM: 1200,
-    endA: { closureId: 2 },
+    endA: { siteId: 5 },
     endB: { siteId: 2 },
   });
   const k4 = makeCable({
     code: 'KBL-004',
-    name: 'POP Utama - CL-001',
+    name: 'POP Utama - Closure Jl. Merdeka',
     cableType: 'UNDERGROUND',
     tubeCount: 4,
     coresPerTube: 12,
     lengthM: 3000,
     endA: { siteId: 3 },
-    endB: { closureId: 1 },
+    endB: { siteId: 4 },
   });
 
   const cables = [k1, k2, k3, k4];
@@ -244,18 +231,18 @@ function createInitialDb(): DemoDb {
   const splices: RawSplice[] = [
     {
       id: 1,
-      closureId: 1,
+      closureId: 4,
       coreAId: k1t1c1.id,
       coreBId: k2t1c1.id,
       spliceType: 'FUSION',
       lossDb: 0.05,
       trayNo: 1,
       splicedAt: '2026-01-20T00:00:00.000Z',
-      note: 'Jalur Hotel Trio ke CL-002',
+      note: 'Jalur Hotel Trio ke Closure Jl. Sudirman',
     },
     {
       id: 2,
-      closureId: 2,
+      closureId: 5,
       coreAId: k2t1c1.id,
       coreBId: k3t1c1.id,
       spliceType: 'FUSION',
@@ -266,7 +253,7 @@ function createInitialDb(): DemoDb {
     },
     {
       id: 3,
-      closureId: 1,
+      closureId: 4,
       coreAId: k1t1c2.id,
       coreBId: k4t1c1.id,
       spliceType: 'FUSION',
@@ -306,8 +293,8 @@ function createInitialDb(): DemoDb {
 
   return {
     nextId: {
-      site: 5,
-      closure: 3,
+      site: 6,
+      closure: 1,
       cable: nextCable,
       tube: nextTube,
       core: nextCore,
@@ -393,15 +380,21 @@ function findCoreLocation(db: DemoDb, coreId: number) {
 }
 
 function toSpliceView(db: DemoDb, s: RawSplice): Splice {
-  const closure = db.closures.find((c) => c.id === s.closureId);
+  const site = db.sites.find((st) => st.id === s.closureId);
+  const legacyClosure = site ? null : db.closures.find((c) => c.id === s.closureId);
+  const closureView = site
+    ? { id: site.id, code: site.type, name: site.name }
+    : legacyClosure
+      ? { id: legacyClosure.id, code: legacyClosure.code, name: legacyClosure.name }
+      : null;
   const a = findCoreLocation(db, s.coreAId);
   const b = findCoreLocation(db, s.coreBId);
-  if (!closure || !a || !b) {
+  if (!closureView || !a || !b) {
     throw new Error('Data relasi splice tidak lengkap');
   }
   return {
     id: s.id,
-    closure: { id: closure.id, code: closure.code, name: closure.name },
+    closure: closureView,
     coreA: {
       id: a.core.id,
       cable: { id: a.cable.id, code: a.cable.code, name: a.cable.name },
@@ -493,8 +486,9 @@ export const demoStore = {
     const db = loadDb();
     const usedByCable = db.cables.some((c) => c.ends.some((e) => e.siteId === id));
     const usedByCircuit = db.circuits.some((c) => c.siteAId === id || c.siteBId === id);
-    if (usedByCable || usedByCircuit) {
-      throw new Error('Site masih terhubung dengan kabel atau circuit aktif.');
+    const usedBySplice = db.splices.some((s) => s.closureId === id);
+    if (usedByCable || usedByCircuit || usedBySplice) {
+      throw new Error('Site masih terhubung dengan kabel, sambungan (splice), atau circuit aktif.');
     }
     db.sites = db.sites.filter((s) => s.id !== id);
     saveDb(db);
@@ -597,14 +591,19 @@ export const demoStore = {
 
   createCable(payload: CreateCablePayload): Cable {
     const db = loadDb();
-    if (db.cables.some((c) => c.code.toLowerCase() === payload.code.trim().toLowerCase())) {
-      throw new Error(`Kode kabel ${payload.code} sudah terdaftar.`);
+    const trimmedCode = payload.code.trim();
+    const trimmedName = payload.name.trim();
+    if (db.cables.some((c) => c.code.toLowerCase() === trimmedCode.toLowerCase())) {
+      throw new Error(`Kode kabel "${trimmedCode}" sudah terdaftar.`);
+    }
+    if (db.cables.some((c) => c.name.toLowerCase() === trimmedName.toLowerCase())) {
+      throw new Error(`Nama kabel "${trimmedName}" sudah terdaftar.`);
     }
     const validateEnd = (label: EndLabel, end: CableEndInput) => {
       const hasSite = end.siteId !== undefined;
       const hasClosure = end.closureId !== undefined;
       if (hasSite === hasClosure) {
-        throw new Error(`Ujung ${label} harus diisi tepat satu: Site atau Closure.`);
+        throw new Error(`Ujung ${label} harus diisi tepat satu lokasi Site.`);
       }
     };
     validateEnd('A', payload.endA);
@@ -666,15 +665,78 @@ export const demoStore = {
       payload.code &&
       db.cables.some((c) => c.id !== id && c.code.toLowerCase() === payload.code!.trim().toLowerCase())
     ) {
-      throw new Error(`Kode kabel ${payload.code} sudah digunakan kabel lain.`);
+      throw new Error(`Kode kabel "${payload.code.trim()}" sudah digunakan kabel lain.`);
+    }
+    if (
+      payload.name &&
+      db.cables.some((c) => c.id !== id && c.name.toLowerCase() === payload.name!.trim().toLowerCase())
+    ) {
+      throw new Error(`Nama kabel "${payload.name.trim()}" sudah digunakan kabel lain.`);
     }
 
-    const cableCoreIds = new Set(
-      (current.tubes ?? []).flatMap((t) => t.cores.map((c) => c.id)),
-    );
+    const cableCores = (current.tubes ?? []).flatMap((t) => t.cores);
+    const cableCoreIds = new Set(cableCores.map((c) => c.id));
     const hasSplices = db.splices.some(
       (s) => cableCoreIds.has(s.coreAId) || cableCoreIds.has(s.coreBId),
     );
+    const hasUsedOrReservedCores = cableCores.some(
+      (c) => c.status === 'USED' || c.status === 'RESERVED',
+    );
+    const tubeCoreLocked = hasSplices || hasUsedOrReservedCores;
+
+    const curTubeCount = current.tubeCount;
+    const curCoresPerTube = Math.round(current.coreCount / Math.max(current.tubeCount, 1));
+    const nextTubeCount = payload.tubeCount ?? curTubeCount;
+    const nextCoresPerTube = payload.coresPerTube ?? curCoresPerTube;
+
+    let nextTubes = current.tubes;
+    let nextCoreCount = current.coreCount;
+
+    if (nextTubeCount !== curTubeCount || nextCoresPerTube !== curCoresPerTube) {
+      if (tubeCoreLocked) {
+        throw new Error(
+          'Jumlah Tube dan Core tidak dapat diubah karena sudah ada core yang digunakan atau tersambung.',
+        );
+      }
+      if (!Number.isInteger(nextTubeCount) || nextTubeCount < 1 || nextTubeCount > 48) {
+        throw new Error('Jumlah tube harus antara 1 sampai 48.');
+      }
+      if (!Number.isInteger(nextCoresPerTube) || nextCoresPerTube < 1 || nextCoresPerTube > 24) {
+        throw new Error('Jumlah core per tube harus antara 1 sampai 24.');
+      }
+
+      const preservedStatuses = new Map<string, CoreStatus>();
+      for (const t of current.tubes ?? []) {
+        for (const c of t.cores) {
+          if (c.status === 'DAMAGED') {
+            preservedStatuses.set(`${t.tubeNumber}:${c.coreNumber}`, c.status);
+          }
+        }
+      }
+
+      nextTubes = Array.from({ length: nextTubeCount }, (_, tIdx) => {
+        const tubeId = db.nextId.tube++;
+        const tubeNumber = tIdx + 1;
+        return {
+          id: tubeId,
+          cableId: current.id,
+          tubeNumber,
+          color: fiberColorName(tubeNumber),
+          coreCapacity: nextCoresPerTube,
+          cores: Array.from({ length: nextCoresPerTube }, (_, cIdx) => {
+            const coreNumber = cIdx + 1;
+            return {
+              id: db.nextId.core++,
+              tubeId,
+              coreNumber,
+              color: fiberColorName(coreNumber),
+              status: preservedStatuses.get(`${tubeNumber}:${coreNumber}`) ?? ('FREE' as CoreStatus),
+            };
+          }),
+        };
+      });
+      nextCoreCount = nextTubeCount * nextCoresPerTube;
+    }
 
     const endsChanged = Boolean(payload.endA || payload.endB);
     if (endsChanged && hasSplices) {
@@ -716,6 +778,9 @@ export const demoStore = {
       code: payload.code !== undefined ? payload.code.trim() : current.code,
       name: payload.name !== undefined ? payload.name.trim() : current.name,
       cableType: payload.cableType ?? current.cableType,
+      tubeCount: nextTubeCount,
+      coreCount: nextCoreCount,
+      tubes: nextTubes,
       lengthM: payload.lengthM !== undefined ? payload.lengthM : current.lengthM,
       installedAt: payload.installedAt !== undefined ? payload.installedAt : current.installedAt,
       ends: updatedEnds,
@@ -758,8 +823,14 @@ export const demoStore = {
 
   getClosureCores(closureId: number): ClosureCoresResponse {
     const db = loadDb();
-    const closure = db.closures.find((c) => c.id === closureId);
-    if (!closure) throw new Error(`Closure ID ${closureId} tidak ditemukan`);
+    const site = db.sites.find((s) => s.id === closureId);
+    const legacyClosure = site ? null : db.closures.find((c) => c.id === closureId);
+    const location = site
+      ? { id: site.id, code: site.type, name: site.name }
+      : legacyClosure
+        ? { id: legacyClosure.id, code: legacyClosure.code, name: legacyClosure.name }
+        : null;
+    if (!location) throw new Error(`Lokasi Site/Closure ID ${closureId} tidak ditemukan`);
 
     const spliceByCore = new Map<number, number>();
     for (const s of db.splices) {
@@ -771,7 +842,7 @@ export const demoStore = {
     const cablesAtClosure: ClosureCoresResponse['cables'] = [];
     for (const cable of db.cables) {
       for (const end of cable.ends) {
-        if (end.closureId === closureId) {
+        if (end.siteId === closureId || end.closureId === closureId) {
           cablesAtClosure.push({
             endLabel: end.endLabel,
             cable: { id: cable.id, code: cable.code, name: cable.name },
@@ -792,7 +863,7 @@ export const demoStore = {
     }
 
     return {
-      closure: { id: closure.id, code: closure.code, name: closure.name },
+      closure: location,
       cables: cablesAtClosure,
     };
   },
@@ -802,8 +873,14 @@ export const demoStore = {
     if (payload.coreAId === payload.coreBId) {
       throw new Error('Core A dan Core B tidak boleh sama');
     }
-    const closure = db.closures.find((c) => c.id === payload.closureId);
-    if (!closure) throw new Error(`Closure ID ${payload.closureId} tidak ditemukan`);
+    const site = db.sites.find((s) => s.id === payload.closureId);
+    const legacyClosure = site ? null : db.closures.find((c) => c.id === payload.closureId);
+    const location = site
+      ? { id: site.id, code: site.type, name: site.name }
+      : legacyClosure
+        ? { id: legacyClosure.id, code: legacyClosure.code, name: legacyClosure.name }
+        : null;
+    if (!location) throw new Error(`Site/Closure ID ${payload.closureId} tidak ditemukan`);
 
     const locA = findCoreLocation(db, payload.coreAId);
     const locB = findCoreLocation(db, payload.coreBId);
@@ -813,9 +890,9 @@ export const demoStore = {
       ['A', locA],
       ['B', locB],
     ] as const) {
-      if (!loc.cable.ends.some((e) => e.closureId === closure.id)) {
+      if (!loc.cable.ends.some((e) => e.siteId === location.id || e.closureId === location.id)) {
         throw new Error(
-          `Core ${lbl}: kabel ${loc.cable.code} tidak berujung di closure ${closure.code}`,
+          `Core ${lbl}: kabel ${loc.cable.code} tidak berujung di ${location.name}`,
         );
       }
       if (loc.core.status === 'DAMAGED') {
@@ -825,14 +902,14 @@ export const demoStore = {
 
     const existing = db.splices.find(
       (s) =>
-        s.closureId === closure.id &&
+        s.closureId === location.id &&
         (s.coreAId === payload.coreAId ||
           s.coreBId === payload.coreAId ||
           s.coreAId === payload.coreBId ||
           s.coreBId === payload.coreBId),
     );
     if (existing) {
-      throw new Error(`Salah satu core sudah tersambung di closure ${closure.code} (Splice #${existing.id})`);
+      throw new Error(`Salah satu core sudah tersambung di ${location.name} (Splice #${existing.id})`);
     }
 
     if (locA.core.status === 'FREE' || locA.core.status === 'RESERVED') locA.core.status = 'USED';
@@ -953,12 +1030,19 @@ export const demoStore = {
       lat != null && lng != null ? { lat, lng } : null;
 
     for (const s of db.sites) {
+      const spliceCount = db.splices.filter((sp) => sp.closureId === s.id).length;
       addNode({
         id: `site-${s.id}`,
         type: 'SITE',
         label: s.name,
         position: pos(s.latitude, s.longitude),
-        data: { id: s.id, name: s.name, siteType: s.type, address: s.address },
+        data: {
+          id: s.id,
+          name: s.name,
+          siteType: s.type,
+          address: s.address,
+          ...(s.type === 'CLOSURE' || spliceCount > 0 ? { spliceCount } : {}),
+        },
       });
     }
 
@@ -1351,18 +1435,20 @@ function buildLocalGraph(db: DemoDb) {
           },
         };
       }
-      if (to.type === 'SITE') return { hops, terminal: { type: 'SITE', location: to } };
 
       const splice = spliceByClosureCore.get(`${to.id}:${coreId}`);
       if (!splice) {
-        return {
-          hops,
-          terminal: {
-            type: 'OPEN_END',
-            location: to,
-            message: `Core belum disambung di closure ${to.code ?? to.name}`,
-          },
-        };
+        if (to.type === 'CLOSURE' || to.siteType === 'CLOSURE') {
+          return {
+            hops,
+            terminal: {
+              type: 'OPEN_END',
+              location: to,
+              message: `Core belum disambung di closure ${to.code ?? to.name}`,
+            },
+          };
+        }
+        return { hops, terminal: { type: 'SITE', location: to } };
       }
 
       const partnerId = splice.coreAId === coreId ? splice.coreBId : splice.coreAId;
@@ -1374,11 +1460,13 @@ function buildLocalGraph(db: DemoDb) {
       if (!partner || !partnerCable) {
         return { hops, terminal: { type: 'INCONSISTENT', location: to, message: 'Core pasangan tidak ditemukan' } };
       }
-      const atClosure = partnerCable.ends.find((e) => e.closureId === to.id);
+      const atClosure = partnerCable.ends.find(
+        (e) => e.siteId === to.id || e.closureId === to.id,
+      );
       if (!atClosure) {
         return {
           hops,
-          terminal: { type: 'INCONSISTENT', location: to, message: `Kabel ${partnerCable.code} tidak berujung di closure` },
+          terminal: { type: 'INCONSISTENT', location: to, message: `Kabel ${partnerCable.code} tidak berujung di titik sambung` },
         };
       }
 
@@ -1513,6 +1601,9 @@ function buildLocalGraph(db: DemoDb) {
         for (const c of coresByCable.get(cableId) ?? []) {
           if (isCarrying(c.id)) ids.push(c.id);
         }
+      }
+      for (const s of splicesByClosure.get(siteId) ?? []) {
+        ids.push(s.coreAId);
       }
       return uniquePaths(ids);
     },

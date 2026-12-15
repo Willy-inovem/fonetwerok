@@ -4,9 +4,7 @@ import { useEffect, useState } from 'react';
 import { apiClient, type ApiClientConfig } from '@/lib/api-client';
 import type {
   Cable,
-  CableEndInput,
   CableType,
-  Closure,
   CoreStatus,
   Site,
   Splice,
@@ -20,7 +18,6 @@ interface CablesViewProps {
   apiConfig: ApiClientConfig;
   cables: Cable[];
   sites: Site[];
-  closures: Closure[];
   splices: Splice[];
   canEdit: boolean;
   onRefresh: () => Promise<void>;
@@ -28,18 +25,10 @@ interface CablesViewProps {
   onTraceCore?: (coreId: number) => void;
 }
 
-type EndKind = 'SITE' | 'CLOSURE';
-
-interface EndSelectorState {
-  kind: EndKind;
-  id: string;
-}
-
 export function CablesView({
   apiConfig,
   cables,
   sites,
-  closures,
   splices,
   canEdit,
   onRefresh,
@@ -59,9 +48,10 @@ export function CablesView({
   const [coresPerTube, setCoresPerTube] = useState('12');
   const [lengthM, setLengthM] = useState('');
   const [installedAt, setInstalledAt] = useState('');
-  const [endA, setEndA] = useState<EndSelectorState>({ kind: 'SITE', id: '' });
-  const [endB, setEndB] = useState<EndSelectorState>({ kind: 'CLOSURE', id: '' });
+  const [endASiteId, setEndASiteId] = useState('');
+  const [endBSiteId, setEndBSiteId] = useState('');
   const [saving, setSaving] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
 
   // Modal Matriks Core
   const [matrixOpen, setMatrixOpen] = useState(false);
@@ -96,7 +86,15 @@ export function CablesView({
   const cableHasSplices = (cableId: number) =>
     splices.some((s) => s.coreA.cable.id === cableId || s.coreB.cable.id === cableId);
 
+  const cableHasUsedTubeOrCore = (cable: Cable) => {
+    if (cableHasSplices(cable.id)) return true;
+    const full = detailedCables[cable.id] ?? cable;
+    const cores = (full.tubes ?? []).flatMap((t) => t.cores);
+    return cores.some((c) => c.status === 'USED' || c.status === 'RESERVED');
+  };
+
   const openCreate = () => {
+    setFormError(null);
     setEditingCable(null);
     setCode('');
     setName('');
@@ -105,16 +103,22 @@ export function CablesView({
     setCoresPerTube('12');
     setLengthM('');
     setInstalledAt('');
-    setEndA({ kind: 'SITE', id: sites[0] ? String(sites[0].id) : '' });
-    setEndB({
-      kind: closures[0] ? 'CLOSURE' : 'SITE',
-      id: closures[0] ? String(closures[0].id) : sites[1] ? String(sites[1].id) : '',
-    });
+    setEndASiteId(sites[0] ? String(sites[0].id) : '');
+    setEndBSiteId(sites[1] ? String(sites[1].id) : sites[0] ? String(sites[0].id) : '');
     setCableModalOpen(true);
   };
 
-  const openEdit = (cable: Cable) => {
-    const full = detailedCables[cable.id] ?? cable;
+  const openEdit = async (cable: Cable) => {
+    setFormError(null);
+    let full = detailedCables[cable.id] ?? cable;
+    if (!full.tubes || full.tubes.length === 0) {
+      try {
+        full = await apiClient.getCable(apiConfig, cable.id);
+        setDetailedCables((prev) => ({ ...prev, [full.id]: full }));
+      } catch {
+        // Gunakan data yang sudah tersedia
+      }
+    }
     setEditingCable(full);
     setCode(full.code);
     setName(full.name);
@@ -126,60 +130,90 @@ export function CablesView({
 
     const rawA = full.ends.find((e) => e.endLabel === 'A');
     const rawB = full.ends.find((e) => e.endLabel === 'B');
-    setEndA(
-      rawA?.closureId != null
-        ? { kind: 'CLOSURE', id: String(rawA.closureId) }
-        : { kind: 'SITE', id: rawA?.siteId != null ? String(rawA.siteId) : '' },
-    );
-    setEndB(
-      rawB?.closureId != null
-        ? { kind: 'CLOSURE', id: String(rawB.closureId) }
-        : { kind: 'SITE', id: rawB?.siteId != null ? String(rawB.siteId) : '' },
-    );
+    setEndASiteId(rawA?.siteId != null ? String(rawA.siteId) : '');
+    setEndBSiteId(rawB?.siteId != null ? String(rawB.siteId) : '');
     setCableModalOpen(true);
   };
 
-  const toEndInput = (st: EndSelectorState): CableEndInput | null => {
-    if (!st.id) return null;
-    const num = Number(st.id);
-    if (Number.isNaN(num)) return null;
-    return st.kind === 'SITE' ? { siteId: num } : { closureId: num };
+  const showError = (message: string) => {
+    setFormError(message);
+    onNotify('error', message);
   };
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!code.trim() || !name.trim()) {
-      onNotify('error', 'Kode dan nama kabel wajib diisi.');
+    setFormError(null);
+
+    const trimmedCode = code.trim();
+    const trimmedName = name.trim();
+    if (!trimmedCode || !trimmedName) {
+      showError('Kode dan nama kabel wajib diisi.');
       return;
     }
 
-    const parsedEndA = toEndInput(endA);
-    const parsedEndB = toEndInput(endB);
-    if (!parsedEndA || !parsedEndB) {
-      onNotify('error', 'Ujung A dan Ujung B wajib dipilih (Site atau Closure).');
+    const duplicateCode = cables.some(
+      (c) => c.id !== editingCable?.id && c.code.trim().toLowerCase() === trimmedCode.toLowerCase(),
+    );
+    if (duplicateCode) {
+      showError(`Kode kabel "${trimmedCode}" sudah terdaftar. Gunakan kode lain.`);
+      return;
+    }
+
+    const duplicateName = cables.some(
+      (c) => c.id !== editingCable?.id && c.name.trim().toLowerCase() === trimmedName.toLowerCase(),
+    );
+    if (duplicateName) {
+      showError(`Nama kabel "${trimmedName}" sudah terdaftar. Gunakan nama kabel yang berbeda.`);
+      return;
+    }
+
+    if (!endASiteId || !endBSiteId) {
+      showError('Ujung A dan Ujung B wajib dipilih (Site).');
       return;
     }
 
     const parsedLength = lengthM.trim() === '' ? undefined : Number(lengthM);
     if (parsedLength !== undefined && (Number.isNaN(parsedLength) || parsedLength < 0)) {
-      onNotify('error', 'Panjang kabel harus angka >= 0 meter.');
+      showError('Panjang kabel harus angka >= 0 meter.');
       return;
+    }
+
+    const tc = Number(tubeCount);
+    const cpt = Number(coresPerTube);
+    const lockedTubeCore = editingCable ? cableHasUsedTubeOrCore(editingCable) : false;
+
+    if (!lockedTubeCore) {
+      if (!Number.isInteger(tc) || tc < 1 || tc > 48) {
+        showError('Jumlah tube harus antara 1 sampai 48.');
+        return;
+      }
+      if (!Number.isInteger(cpt) || cpt < 1 || cpt > 24) {
+        showError('Jumlah core per tube harus antara 1 sampai 24.');
+        return;
+      }
     }
 
     setSaving(true);
     try {
       if (editingCable) {
         const hasSplices = cableHasSplices(editingCable.id);
+        const origCpt = Math.round(editingCable.coreCount / Math.max(editingCable.tubeCount, 1));
         const payload: UpdateCablePayload = {
-          code: code.trim(),
-          name: name.trim(),
+          code: trimmedCode,
+          name: trimmedName,
           cableType,
           lengthM: parsedLength,
-          installedAt: installedAt ? new Date(`${installedAt}T00:00:00.000Z`).toISOString() : undefined,
+          installedAt: installedAt
+            ? new Date(`${installedAt}T00:00:00.000Z`).toISOString()
+            : undefined,
         };
+        if (!lockedTubeCore && (tc !== editingCable.tubeCount || cpt !== origCpt)) {
+          payload.tubeCount = tc;
+          payload.coresPerTube = cpt;
+        }
         if (!hasSplices) {
-          payload.endA = parsedEndA;
-          payload.endB = parsedEndB;
+          payload.endA = { siteId: Number(endASiteId) };
+          payload.endB = { siteId: Number(endBSiteId) };
         }
 
         const updated = await apiClient.updateCable(apiConfig, editingCable.id, payload);
@@ -189,29 +223,18 @@ export function CablesView({
         }
         onNotify('success', `Kabel "${updated.code} - ${updated.name}" berhasil diperbarui.`);
       } else {
-        const tc = Number(tubeCount);
-        const cpt = Number(coresPerTube);
-        if (!Number.isInteger(tc) || tc < 1 || tc > 48) {
-          onNotify('error', 'Jumlah tube harus antara 1 sampai 48.');
-          setSaving(false);
-          return;
-        }
-        if (!Number.isInteger(cpt) || cpt < 1 || cpt > 24) {
-          onNotify('error', 'Jumlah core per tube harus antara 1 sampai 24.');
-          setSaving(false);
-          return;
-        }
-
         const created = await apiClient.createCable(apiConfig, {
-          code: code.trim(),
-          name: name.trim(),
+          code: trimmedCode,
+          name: trimmedName,
           cableType,
           tubeCount: tc,
           coresPerTube: cpt,
           lengthM: parsedLength,
-          installedAt: installedAt ? new Date(`${installedAt}T00:00:00.000Z`).toISOString() : undefined,
-          endA: parsedEndA,
-          endB: parsedEndB,
+          installedAt: installedAt
+            ? new Date(`${installedAt}T00:00:00.000Z`).toISOString()
+            : undefined,
+          endA: { siteId: Number(endASiteId) },
+          endB: { siteId: Number(endBSiteId) },
         });
         setDetailedCables((prev) => ({ ...prev, [created.id]: created }));
         onNotify(
@@ -223,7 +246,7 @@ export function CablesView({
       setCableModalOpen(false);
       await onRefresh();
     } catch (err) {
-      onNotify('error', err instanceof Error ? err.message : 'Gagal menyimpan data kabel.');
+      showError(err instanceof Error ? err.message : 'Gagal menyimpan data kabel.');
     } finally {
       setSaving(false);
     }
@@ -268,8 +291,7 @@ export function CablesView({
       return s ? `${s.name} (${s.type})` : `Site #${end.siteId}`;
     }
     if (end.closureId) {
-      const c = closures.find((x) => x.id === end.closureId);
-      return c ? `${c.code} — ${c.name}` : `Closure #${end.closureId}`;
+      return `Closure #${end.closureId}`;
     }
     return '-';
   };
@@ -295,6 +317,7 @@ export function CablesView({
   });
 
   const editingLockedEnds = editingCable ? cableHasSplices(editingCable.id) : false;
+  const editingLockedTubeCore = editingCable ? cableHasUsedTubeOrCore(editingCable) : false;
 
   return (
     <div className="space-y-5">
@@ -485,6 +508,15 @@ export function CablesView({
         }
       >
         <form onSubmit={handleSave} className="space-y-4">
+          {formError ? (
+            <div
+              role="alert"
+              className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-medium text-rose-800"
+            >
+              {formError}
+            </div>
+          ) : null}
+
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
               <label htmlFor="cbl-code" className="block text-sm font-medium text-slate-700">
@@ -496,7 +528,10 @@ export function CablesView({
                 required
                 autoFocus
                 value={code}
-                onChange={(e) => setCode(e.target.value)}
+                onChange={(e) => {
+                  setCode(e.target.value);
+                  setFormError(null);
+                }}
                 placeholder="KBL-005"
                 className="mt-1 w-full rounded-xl border border-slate-300 px-3.5 py-2 font-mono text-sm focus:border-blue-500 focus:outline-none"
               />
@@ -527,7 +562,10 @@ export function CablesView({
               type="text"
               required
               value={name}
-              onChange={(e) => setName(e.target.value)}
+              onChange={(e) => {
+                setName(e.target.value);
+                setFormError(null);
+              }}
               placeholder="POP Utama - Closure Jl. Merdeka"
               className="mt-1 w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm focus:border-blue-500 focus:outline-none"
             />
@@ -543,9 +581,12 @@ export function CablesView({
                 type="number"
                 min={1}
                 max={48}
-                disabled={Boolean(editingCable)}
+                disabled={editingLockedTubeCore}
                 value={tubeCount}
-                onChange={(e) => setTubeCount(e.target.value)}
+                onChange={(e) => {
+                  setTubeCount(e.target.value);
+                  setFormError(null);
+                }}
                 className="mt-1 w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm disabled:bg-slate-100 disabled:text-slate-500 focus:border-blue-500 focus:outline-none"
               />
             </div>
@@ -559,16 +600,25 @@ export function CablesView({
                 type="number"
                 min={1}
                 max={24}
-                disabled={Boolean(editingCable)}
+                disabled={editingLockedTubeCore}
                 value={coresPerTube}
-                onChange={(e) => setCoresPerTube(e.target.value)}
+                onChange={(e) => {
+                  setCoresPerTube(e.target.value);
+                  setFormError(null);
+                }}
                 className="mt-1 w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm disabled:bg-slate-100 disabled:text-slate-500 focus:border-blue-500 focus:outline-none"
               />
             </div>
           </div>
           {editingCable ? (
-            <p className="text-[11px] text-slate-500 -mt-2">
-              Struktur jumlah Tube &amp; Core tidak dapat diubah setelah kabel dibuat.
+            <p
+              className={`-mt-2 text-[11px] ${
+                editingLockedTubeCore ? 'font-medium text-amber-700' : 'text-slate-500'
+              }`}
+            >
+              {editingLockedTubeCore
+                ? 'Tube & Core terkunci karena ada core yang sudah dipakai (USED/RESERVED) atau memiliki sambungan (splice).'
+                : 'Jumlah Tube & Core masih dapat diubah karena belum ada core yang dipakai.'}
             </p>
           ) : null}
 
@@ -602,7 +652,7 @@ export function CablesView({
             </div>
           </div>
 
-          {/* Pilihan Ujung A dan Ujung B */}
+          {/* Pilihan Ujung A dan Ujung B (Unified Site) */}
           <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-3">
             <div className="flex items-center justify-between">
               <span className="text-xs font-semibold uppercase tracking-wider text-slate-600">
@@ -615,59 +665,55 @@ export function CablesView({
               ) : null}
             </div>
 
-            {(
-              [
-                { label: 'Ujung A', state: endA, setState: setEndA },
-                { label: 'Ujung B', state: endB, setState: setEndB },
-              ] as const
-            ).map(({ label, state, setState }) => (
-              <div key={label} className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div>
+                <label htmlFor="cbl-end-a" className="block text-xs font-semibold text-slate-700">
+                  Ujung A (Site / Closure)
+                </label>
                 <select
-                  aria-label={`Jenis ${label}`}
+                  id="cbl-end-a"
+                  required
                   disabled={editingLockedEnds}
-                  value={state.kind}
+                  value={endASiteId}
                   onChange={(e) => {
-                    const kind = e.target.value as EndKind;
-                    const firstId =
-                      kind === 'SITE'
-                        ? sites[0]
-                          ? String(sites[0].id)
-                          : ''
-                        : closures[0]
-                          ? String(closures[0].id)
-                          : '';
-                    setState({ kind, id: firstId });
+                    setEndASiteId(e.target.value);
+                    setFormError(null);
                   }}
-                  className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm disabled:bg-slate-100"
+                  className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm disabled:bg-slate-100"
                 >
-                  <option value="SITE">{label}: Site</option>
-                  <option value="CLOSURE">{label}: Closure</option>
-                </select>
-
-                <select
-                  aria-label={`Lokasi ${label}`}
-                  disabled={editingLockedEnds}
-                  value={state.id}
-                  onChange={(e) => setState({ ...state, id: e.target.value })}
-                  className="sm:col-span-2 rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm disabled:bg-slate-100"
-                >
-                  <option value="">
-                    -- Pilih {state.kind === 'SITE' ? 'Site' : 'Closure'} --
-                  </option>
-                  {state.kind === 'SITE'
-                    ? sites.map((s) => (
-                        <option key={s.id} value={s.id}>
-                          {s.name} ({s.type})
-                        </option>
-                      ))
-                    : closures.map((cl) => (
-                        <option key={cl.id} value={cl.id}>
-                          {cl.code} — {cl.name}
-                        </option>
-                      ))}
+                  <option value="">-- Pilih Lokasi Ujung A --</option>
+                  {sites.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.name} ({s.type})
+                    </option>
+                  ))}
                 </select>
               </div>
-            ))}
+
+              <div>
+                <label htmlFor="cbl-end-b" className="block text-xs font-semibold text-slate-700">
+                  Ujung B (Site / Closure)
+                </label>
+                <select
+                  id="cbl-end-b"
+                  required
+                  disabled={editingLockedEnds}
+                  value={endBSiteId}
+                  onChange={(e) => {
+                    setEndBSiteId(e.target.value);
+                    setFormError(null);
+                  }}
+                  className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm disabled:bg-slate-100"
+                >
+                  <option value="">-- Pilih Lokasi Ujung B --</option>
+                  {sites.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.name} ({s.type})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
           </div>
 
           <div className="flex justify-end gap-2 pt-2">

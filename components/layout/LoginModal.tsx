@@ -32,9 +32,11 @@ export function LoginModal({
   const [email, setEmail] = useState('editor@fonetwork.local');
   const [password, setPassword] = useState('password123');
   const [loading, setLoading] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
 
   const handleLiveLogin = async (e: React.FormEvent) => {
     e.preventDefault();
+    setFormError(null);
     setLoading(true);
     try {
       const res = await apiClient.login(
@@ -43,10 +45,9 @@ export function LoginModal({
         password,
       );
       if (!isAdminRole(res.user.role)) {
-        onNotify(
-          'error',
-          `Akun ${res.user.email} memiliki role ${res.user.role}. Gunakan tombol Keluar untuk masuk sebagai Client.`,
-        );
+        const msg = `Akun ${res.user.email} memiliki role ${res.user.role}. Gunakan tombol Keluar untuk masuk sebagai Client.`;
+        setFormError(msg);
+        onNotify('error', msg);
         return;
       }
       onConnected({
@@ -61,7 +62,9 @@ export function LoginModal({
       );
       onClose();
     } catch (err) {
-      onNotify('error', err instanceof Error ? err.message : 'Login gagal.');
+      const msg = err instanceof Error ? err.message : 'Login gagal.';
+      setFormError(msg);
+      onNotify('error', msg);
     } finally {
       setLoading(false);
     }
@@ -87,6 +90,14 @@ export function LoginModal({
     >
       <div className="space-y-5">
         <form onSubmit={handleLiveLogin} className="space-y-3.5">
+          {formError ? (
+            <div
+              role="alert"
+              className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-medium text-rose-800"
+            >
+              {formError}
+            </div>
+          ) : null}
           <div>
             <label htmlFor="api-base-url" className="block text-sm font-medium text-slate-700">
               URL Backend API (v1)

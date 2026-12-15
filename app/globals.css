@@ -46,6 +46,18 @@ dialog.nav-drawer:modal {
   overflow: hidden;
 }
 
+/* Toast selalu berada di Top Layer paling atas (di atas backdrop modal) */
+[popover].toast-top-layer {
+  inset: auto;
+  bottom: 1rem;
+  right: 1rem;
+  margin: 0;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  overflow: visible;
+}
+
 /* Tabel responsif dengan region scrollable */
 .table-scroll-region {
   overflow: auto;

@@ -16,7 +16,7 @@ import {
   saveStoredAuth,
   syncServerSessionCookie,
 } from '@/lib/auth-session';
-import type { AuthUser, Cable, Circuit, Client, Closure, Site, Splice } from '@/lib/types';
+import type { AuthUser, Cable, Circuit, Client, Site, Splice } from '@/lib/types';
 import { AppShell, type NavSection } from '@/components/layout/AppShell';
 import { LoginModal } from '@/components/layout/LoginModal';
 import { TopologyView } from '@/components/topology/TopologyView';
@@ -42,7 +42,6 @@ export default function HomePage() {
   const [hydrated, setHydrated] = useState(false);
 
   const [sites, setSites] = useState<Site[]>([]);
-  const [closures, setClosures] = useState<Closure[]>([]);
   const [cables, setCables] = useState<Cable[]>([]);
   const [splices, setSplices] = useState<Splice[]>([]);
   const [clients, setClients] = useState<Client[]>([]);
@@ -100,9 +99,8 @@ export default function HomePage() {
       setHydrated(true);
 
       try {
-        const [s, cl, cb, sp, cli, cir] = await Promise.all([
+        const [s, cb, sp, cli, cir] = await Promise.all([
           apiClient.getSites(nextCfg),
-          apiClient.getClosures(nextCfg),
           apiClient.getCables(nextCfg),
           apiClient.getSplices(nextCfg),
           apiClient.getClients(nextCfg),
@@ -110,7 +108,6 @@ export default function HomePage() {
         ]);
         if (!active) return;
         setSites(s);
-        setClosures(cl);
         setCables(cb);
         setSplices(sp);
         setClients(cli);
@@ -138,16 +135,14 @@ export default function HomePage() {
     async (cfg: ApiClientConfig) => {
       setLoadingAll(true);
       try {
-        const [s, cl, cb, sp, cli, cir] = await Promise.all([
+        const [s, cb, sp, cli, cir] = await Promise.all([
           apiClient.getSites(cfg),
-          apiClient.getClosures(cfg),
           apiClient.getCables(cfg),
           apiClient.getSplices(cfg),
           apiClient.getClients(cfg),
           apiClient.getCircuits(cfg),
         ]);
         setSites(s);
-        setClosures(cl);
         setCables(cb);
         setSplices(sp);
         setClients(cli);
@@ -230,7 +225,7 @@ export default function HomePage() {
         user={user}
         stats={{
           sites: sites.length,
-          closures: closures.length,
+          closureSites: sites.filter((s) => s.type === 'CLOSURE').length,
           cables: cables.length,
           splices: splices.length,
           circuits: circuits.length,
@@ -263,7 +258,6 @@ export default function HomePage() {
           <SitesView
             apiConfig={apiConfig}
             sites={sites}
-            closures={closures}
             canEdit={canEdit}
             onRefresh={refreshAll}
             onNotify={notify}
@@ -275,7 +269,6 @@ export default function HomePage() {
             apiConfig={apiConfig}
             cables={cables}
             sites={sites}
-            closures={closures}
             splices={splices}
             canEdit={canEdit}
             onRefresh={refreshAll}
@@ -291,7 +284,6 @@ export default function HomePage() {
           <ConnectionsView
             apiConfig={apiConfig}
             splices={splices}
-            closures={closures}
             cables={cables}
             sites={sites}
             clients={clients}
@@ -307,7 +299,6 @@ export default function HomePage() {
             key={traceInitialCoreId ?? 'default'}
             apiConfig={apiConfig}
             sites={sites}
-            closures={closures}
             cables={cables}
             circuits={circuits}
             initialCoreId={traceInitialCoreId}

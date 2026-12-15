@@ -182,7 +182,7 @@ export function TopologyView({
     if (node.type === 'CABLE') return { fill: '#475569', stroke: '#1e293b', tag: 'CABLE' };
     const st = String(node.data.siteType ?? 'SITE');
     if (st === 'POP') return { fill: '#4f46e5', stroke: '#312e81', tag: 'POP' };
-    if (st === 'CLOSURE') return { fill: '#d97706', stroke: '#92400e', tag: 'SITE:CLOSURE' };
+    if (st === 'CLOSURE') return { fill: '#d97706', stroke: '#92400e', tag: 'CLOSURE' };
     if (st === 'ODC' || st === 'ODP') return { fill: '#0891b2', stroke: '#155e75', tag: st };
     return { fill: '#2563eb', stroke: '#1e40af', tag: st };
   };
@@ -502,7 +502,8 @@ export function TopologyView({
                           />
                         ) : null}
 
-                        {node.type === 'CLOSURE' ? (
+                        {node.type === 'CLOSURE' ||
+                        (node.type === 'SITE' && node.data.siteType === 'CLOSURE') ? (
                           <rect
                             x={-14}
                             y={-14}
