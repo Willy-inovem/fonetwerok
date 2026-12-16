@@ -7,6 +7,7 @@ import type {
   Closure,
   ClosureCoresResponse,
   CoreStatus,
+  CreateBranchPayload,
   CreateCablePayload,
   CreateCircuitPayload,
   CreateClientPayload,
@@ -23,6 +24,7 @@ import type {
   TraceSitesResponse,
   UpdateCablePayload,
   UpdateSitePayload,
+  UpdateSplicePayload,
 } from './types';
 
 export type DataMode = 'live' | 'demo';
@@ -290,6 +292,44 @@ export const apiClient = {
     const res = await requestJson<Splice>(cfg, '/splices', {
       method: 'POST',
       body: JSON.stringify(payload),
+    });
+    return res.data;
+  },
+
+  async updateSplice(
+    cfg: ApiClientConfig,
+    id: number,
+    payload: UpdateSplicePayload,
+  ): Promise<Splice> {
+    if (cfg.mode === 'demo') return demoStore.updateSplice(id, payload);
+    const res = await requestJson<Splice>(cfg, `/splices/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    });
+    return res.data;
+  },
+
+  async addSpliceBranch(
+    cfg: ApiClientConfig,
+    spliceId: number,
+    payload: CreateBranchPayload,
+  ): Promise<Splice> {
+    if (cfg.mode === 'demo') return demoStore.addSpliceBranch(spliceId, payload);
+    const res = await requestJson<Splice>(cfg, `/splices/${spliceId}/branches`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    return res.data;
+  },
+
+  async removeSpliceBranch(
+    cfg: ApiClientConfig,
+    spliceId: number,
+    branchId: number,
+  ): Promise<Splice> {
+    if (cfg.mode === 'demo') return demoStore.removeSpliceBranch(spliceId, branchId);
+    const res = await requestJson<Splice>(cfg, `/splices/${spliceId}/branches/${branchId}`, {
+      method: 'DELETE',
     });
     return res.data;
   },

@@ -101,6 +101,8 @@ export interface Cable {
   tubes?: Tube[];
 }
 
+export type EndpointKind = 'CABLE' | 'SITE';
+
 export interface SpliceCoreView {
   id: number;
   cable: { id: number; code: string; name: string };
@@ -111,16 +113,36 @@ export interface SpliceCoreView {
   status: CoreStatus;
 }
 
+export interface SpliceTargetSite {
+  id: number;
+  name: string;
+  type: SiteType;
+}
+
+export interface ConnectionBranch {
+  id: number;
+  targetKind: EndpointKind;
+  targetSite?: SpliceTargetSite | null;
+  targetCore?: SpliceCoreView | null;
+  cableName: string | null;
+  lossDb: number | null;
+  note: string | null;
+  createdAt?: string;
+}
+
 export interface Splice {
   id: number;
   closure: { id: number; code: string; name: string };
   coreA: SpliceCoreView;
-  coreB: SpliceCoreView;
+  endpointBKind?: EndpointKind;
+  coreB: SpliceCoreView | null;
+  targetSiteB?: SpliceTargetSite | null;
   spliceType: SpliceType;
   lossDb: number | null;
   trayNo: number | null;
   splicedAt: string | null;
   note: string | null;
+  branches?: ConnectionBranch[];
 }
 
 export interface ClosureCoresResponse {
@@ -342,16 +364,30 @@ export interface CreateClosurePayload {
   locationNote?: string;
 }
 
+export interface CreateBranchPayload {
+  targetKind: EndpointKind;
+  targetSiteId?: number;
+  targetCoreId?: number;
+  cableName?: string;
+  lossDb?: number;
+  note?: string;
+}
+
 export interface CreateSplicePayload {
   closureId: number;
   coreAId: number;
-  coreBId: number;
+  endpointBKind?: EndpointKind;
+  coreBId?: number;
+  targetSiteBId?: number;
   spliceType?: SpliceType;
   lossDb?: number;
   trayNo?: number;
   splicedAt?: string;
   note?: string;
+  branches?: CreateBranchPayload[];
 }
+
+export type UpdateSplicePayload = Partial<CreateSplicePayload>;
 
 export interface CreateCircuitPayload {
   name: string;

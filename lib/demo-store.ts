@@ -6,16 +6,20 @@ import type {
   Client,
   Closure,
   ClosureCoresResponse,
+  ConnectionBranch,
   CoreStatus,
+  CreateBranchPayload,
   CreateCablePayload,
   CreateCircuitPayload,
   CreateClientPayload,
   CreateClosurePayload,
   CreateSitePayload,
   CreateSplicePayload,
+  EndpointKind,
   EndLabel,
   Site,
   Splice,
+  SpliceCoreView,
   TopologyEdge,
   TopologyMode,
   TopologyNode,
@@ -30,18 +34,41 @@ import type {
   TraceTerminal,
   UpdateCablePayload,
   UpdateSitePayload,
+  UpdateSplicePayload,
 } from './types';
+
+interface RawBranch {
+  id: number;
+  targetKind: EndpointKind;
+  targetSiteId: number | null;
+  targetCoreId: number | null;
+  cableName: string | null;
+  lossDb: number | null;
+  note: string | null;
+  createdAt: string;
+}
 
 interface RawSplice {
   id: number;
   closureId: number;
   coreAId: number;
-  coreBId: number;
+  endpointBKind?: EndpointKind;
+  coreBId: number | null;
+  targetSiteBId?: number | null;
   spliceType: 'FUSION' | 'MECHANICAL';
   lossDb: number | null;
   trayNo: number | null;
   splicedAt: string | null;
   note: string | null;
+  branches?: RawBranch[];
+}
+
+function spliceUsesAnyCore(s: RawSplice, coreIds: Set<number>): boolean {
+  return (
+    coreIds.has(s.coreAId) ||
+    (s.coreBId !== null && coreIds.has(s.coreBId)) ||
+    (s.branches ?? []).some((b) => b.targetCoreId !== null && coreIds.has(b.targetCoreId))
+  );
 }
 
 interface DemoDb {
@@ -52,6 +79,7 @@ interface DemoDb {
     tube: number;
     core: number;
     splice: number;
+    branch?: number;
     client: number;
     circuit: number;
   };
@@ -299,6 +327,7 @@ function createInitialDb(): DemoDb {
       tube: nextTube,
       core: nextCore,
       splice: 4,
+      branch: 1,
       client: 4,
       circuit: 3,
     },
@@ -318,7 +347,9 @@ function loadDb(): DemoDb {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (raw) {
-      return JSON.parse(raw) as DemoDb;
+      const parsed = JSON.parse(raw) as DemoDb;
+      parsed.nextId.branch = parsed.nextId.branch ?? 1;
+      return parsed;
     }
   } catch {
     // Abaikan error localStorage dan pakai data awal
@@ -379,45 +410,150 @@ function findCoreLocation(db: DemoDb, coreId: number) {
   return null;
 }
 
+function toCoreView(loc: NonNullable<ReturnType<typeof findCoreLocation>>): SpliceCoreView {
+  return {
+    id: loc.core.id,
+    cable: { id: loc.cable.id, code: loc.cable.code, name: loc.cable.name },
+    tubeNumber: loc.tube.tubeNumber,
+    tubeColor: loc.tube.color,
+    coreNumber: loc.core.coreNumber,
+    coreColor: loc.core.color,
+    status: loc.core.status,
+  };
+}
+
+function isCoreReferencedInSplices(db: DemoDb, coreId: number, excludeSpliceId?: number): boolean {
+  return db.splices.some((s) => {
+    if (excludeSpliceId !== undefined && s.id === excludeSpliceId) return false;
+    if (s.coreAId === coreId || s.coreBId === coreId) return true;
+    return (s.branches ?? []).some((b) => b.targetCoreId === coreId);
+  });
+}
+
+function resolveLocationSummary(db: DemoDb, locationId: number) {
+  const site = db.sites.find((st) => st.id === locationId);
+  const legacyClosure = site ? null : db.closures.find((c) => c.id === locationId);
+  if (site) return { id: site.id, code: site.type, name: site.name };
+  if (legacyClosure) return { id: legacyClosure.id, code: legacyClosure.code, name: legacyClosure.name };
+  return null;
+}
+
 function toSpliceView(db: DemoDb, s: RawSplice): Splice {
-  const site = db.sites.find((st) => st.id === s.closureId);
-  const legacyClosure = site ? null : db.closures.find((c) => c.id === s.closureId);
-  const closureView = site
-    ? { id: site.id, code: site.type, name: site.name }
-    : legacyClosure
-      ? { id: legacyClosure.id, code: legacyClosure.code, name: legacyClosure.name }
-      : null;
+  const closureView = resolveLocationSummary(db, s.closureId);
   const a = findCoreLocation(db, s.coreAId);
-  const b = findCoreLocation(db, s.coreBId);
-  if (!closureView || !a || !b) {
+  const endpointBKind: EndpointKind = s.endpointBKind ?? (s.targetSiteBId ? 'SITE' : 'CABLE');
+  const b = s.coreBId != null ? findCoreLocation(db, s.coreBId) : null;
+  const targetSite = s.targetSiteBId != null ? db.sites.find((st) => st.id === s.targetSiteBId) : null;
+
+  if (!closureView || !a || (endpointBKind === 'CABLE' && !b) || (endpointBKind === 'SITE' && !targetSite)) {
     throw new Error('Data relasi splice tidak lengkap');
   }
+
+  const branches: ConnectionBranch[] = (s.branches ?? []).map((br) => {
+    const brSite = br.targetSiteId != null ? db.sites.find((st) => st.id === br.targetSiteId) : null;
+    const brCore = br.targetCoreId != null ? findCoreLocation(db, br.targetCoreId) : null;
+    return {
+      id: br.id,
+      targetKind: br.targetKind,
+      targetSite: brSite ? { id: brSite.id, name: brSite.name, type: brSite.type } : null,
+      targetCore: brCore ? toCoreView(brCore) : null,
+      cableName: br.cableName,
+      lossDb: br.lossDb,
+      note: br.note,
+      createdAt: br.createdAt,
+    };
+  });
+
   return {
     id: s.id,
     closure: closureView,
-    coreA: {
-      id: a.core.id,
-      cable: { id: a.cable.id, code: a.cable.code, name: a.cable.name },
-      tubeNumber: a.tube.tubeNumber,
-      tubeColor: a.tube.color,
-      coreNumber: a.core.coreNumber,
-      coreColor: a.core.color,
-      status: a.core.status,
-    },
-    coreB: {
-      id: b.core.id,
-      cable: { id: b.cable.id, code: b.cable.code, name: b.cable.name },
-      tubeNumber: b.tube.tubeNumber,
-      tubeColor: b.tube.color,
-      coreNumber: b.core.coreNumber,
-      coreColor: b.core.color,
-      status: b.core.status,
-    },
+    coreA: toCoreView(a),
+    endpointBKind,
+    coreB: b ? toCoreView(b) : null,
+    targetSiteB: targetSite
+      ? { id: targetSite.id, name: targetSite.name, type: targetSite.type }
+      : null,
     spliceType: s.spliceType,
     lossDb: s.lossDb,
     trayNo: s.trayNo,
     splicedAt: s.splicedAt,
     note: s.note,
+    branches,
+  };
+}
+
+function buildBranchRecord(
+  db: DemoDb,
+  closureId: number,
+  locationName: string,
+  payload: CreateBranchPayload,
+  excludeSpliceId?: number,
+): RawBranch {
+  if (payload.targetKind === 'SITE') {
+    if (payload.targetSiteId == null) {
+      throw new Error('Site tujuan branching wajib dipilih.');
+    }
+    const targetSite = db.sites.find((st) => st.id === payload.targetSiteId);
+    if (!targetSite) {
+      throw new Error(`Site tujuan ID ${payload.targetSiteId} tidak ditemukan.`);
+    }
+    if (targetSite.id === closureId) {
+      throw new Error('Site tujuan branching tidak boleh sama dengan lokasi titik sambung.');
+    }
+    const nextBranchId = db.nextId.branch ?? 1;
+    db.nextId.branch = nextBranchId + 1;
+    return {
+      id: nextBranchId,
+      targetKind: 'SITE',
+      targetSiteId: targetSite.id,
+      targetCoreId: null,
+      cableName: payload.cableName?.trim() || null,
+      lossDb: payload.lossDb ?? null,
+      note: payload.note?.trim() || null,
+      createdAt: new Date().toISOString(),
+    };
+  }
+
+  if (payload.targetCoreId == null) {
+    throw new Error('Core kabel tujuan branching wajib dipilih.');
+  }
+  const loc = findCoreLocation(db, payload.targetCoreId);
+  if (!loc) {
+    throw new Error('Core tujuan branching tidak ditemukan.');
+  }
+  if (!loc.cable.ends.some((e) => e.siteId === closureId || e.closureId === closureId)) {
+    throw new Error(`Kabel ${loc.cable.code} tidak berujung di ${locationName}.`);
+  }
+  if (loc.core.status === 'DAMAGED') {
+    throw new Error(`Core cabang (${loc.cable.code} #${loc.core.coreNumber}) berstatus DAMAGED.`);
+  }
+  const conflict = db.splices.some(
+    (s) =>
+      s.id !== excludeSpliceId &&
+      s.closureId === closureId &&
+      (s.coreAId === payload.targetCoreId ||
+        s.coreBId === payload.targetCoreId ||
+        (s.branches ?? []).some((b) => b.targetCoreId === payload.targetCoreId)),
+  );
+  if (conflict) {
+    throw new Error(
+      `Core ${loc.cable.code} #${loc.core.coreNumber} sudah dipakai pada sambungan lain di ${locationName}.`,
+    );
+  }
+  if (loc.core.status === 'FREE' || loc.core.status === 'RESERVED') {
+    loc.core.status = 'USED';
+  }
+  const nextBranchId = db.nextId.branch ?? 1;
+  db.nextId.branch = nextBranchId + 1;
+  return {
+    id: nextBranchId,
+    targetKind: 'CABLE',
+    targetSiteId: null,
+    targetCoreId: loc.core.id,
+    cableName: payload.cableName?.trim() || loc.cable.code,
+    lossDb: payload.lossDb ?? null,
+    note: payload.note?.trim() || null,
+    createdAt: new Date().toISOString(),
   };
 }
 
@@ -676,9 +812,7 @@ export const demoStore = {
 
     const cableCores = (current.tubes ?? []).flatMap((t) => t.cores);
     const cableCoreIds = new Set(cableCores.map((c) => c.id));
-    const hasSplices = db.splices.some(
-      (s) => cableCoreIds.has(s.coreAId) || cableCoreIds.has(s.coreBId),
-    );
+    const hasSplices = db.splices.some((s) => spliceUsesAnyCore(s, cableCoreIds));
     const hasUsedOrReservedCores = cableCores.some(
       (c) => c.status === 'USED' || c.status === 'RESERVED',
     );
@@ -796,7 +930,7 @@ export const demoStore = {
     const cable = db.cables.find((c) => c.id === id);
     if (!cable) throw new Error(`Kabel ID ${id} tidak ditemukan`);
     const coreIds = new Set((cable.tubes ?? []).flatMap((t) => t.cores.map((c) => c.id)));
-    if (db.splices.some((s) => coreIds.has(s.coreAId) || coreIds.has(s.coreBId))) {
+    if (db.splices.some((s) => spliceUsesAnyCore(s, coreIds))) {
       throw new Error('Kabel masih memiliki core yang tersambung (splice). Hapus splice terlebih dahulu.');
     }
     db.cables = db.cables.filter((c) => c.id !== id);
@@ -823,20 +957,17 @@ export const demoStore = {
 
   getClosureCores(closureId: number): ClosureCoresResponse {
     const db = loadDb();
-    const site = db.sites.find((s) => s.id === closureId);
-    const legacyClosure = site ? null : db.closures.find((c) => c.id === closureId);
-    const location = site
-      ? { id: site.id, code: site.type, name: site.name }
-      : legacyClosure
-        ? { id: legacyClosure.id, code: legacyClosure.code, name: legacyClosure.name }
-        : null;
+    const location = resolveLocationSummary(db, closureId);
     if (!location) throw new Error(`Lokasi Site/Closure ID ${closureId} tidak ditemukan`);
 
     const spliceByCore = new Map<number, number>();
     for (const s of db.splices) {
       if (s.closureId !== closureId) continue;
       spliceByCore.set(s.coreAId, s.id);
-      spliceByCore.set(s.coreBId, s.id);
+      if (s.coreBId != null) spliceByCore.set(s.coreBId, s.id);
+      for (const b of s.branches ?? []) {
+        if (b.targetCoreId != null) spliceByCore.set(b.targetCoreId, s.id);
+      }
     }
 
     const cablesAtClosure: ClosureCoresResponse['cables'] = [];
@@ -870,65 +1001,257 @@ export const demoStore = {
 
   createSplice(payload: CreateSplicePayload): Splice {
     const db = loadDb();
-    if (payload.coreAId === payload.coreBId) {
-      throw new Error('Core A dan Core B tidak boleh sama');
+    const endpointBKind: EndpointKind =
+      payload.endpointBKind ?? (payload.targetSiteBId ? 'SITE' : 'CABLE');
+    if (endpointBKind === 'CABLE' && payload.coreBId == null) {
+      throw new Error('Core B wajib dipilih jika Endpoint B berupa Kabel & Core.');
     }
-    const site = db.sites.find((s) => s.id === payload.closureId);
-    const legacyClosure = site ? null : db.closures.find((c) => c.id === payload.closureId);
-    const location = site
-      ? { id: site.id, code: site.type, name: site.name }
-      : legacyClosure
-        ? { id: legacyClosure.id, code: legacyClosure.code, name: legacyClosure.name }
-        : null;
+    if (endpointBKind === 'CABLE' && payload.coreAId === payload.coreBId) {
+      throw new Error('Core A dan Core B tidak boleh sama.');
+    }
+
+    const location = resolveLocationSummary(db, payload.closureId);
     if (!location) throw new Error(`Site/Closure ID ${payload.closureId} tidak ditemukan`);
 
     const locA = findCoreLocation(db, payload.coreAId);
-    const locB = findCoreLocation(db, payload.coreBId);
-    if (!locA || !locB) throw new Error('Core A atau Core B tidak ditemukan');
-
-    for (const [lbl, loc] of [
-      ['A', locA],
-      ['B', locB],
-    ] as const) {
-      if (!loc.cable.ends.some((e) => e.siteId === location.id || e.closureId === location.id)) {
-        throw new Error(
-          `Core ${lbl}: kabel ${loc.cable.code} tidak berujung di ${location.name}`,
-        );
-      }
-      if (loc.core.status === 'DAMAGED') {
-        throw new Error(`Core ${lbl} (${loc.cable.code} #${loc.core.coreNumber}) berstatus DAMAGED`);
-      }
+    if (!locA) throw new Error('Core A tidak ditemukan');
+    if (!locA.cable.ends.some((e) => e.siteId === location.id || e.closureId === location.id)) {
+      throw new Error(`Core A: kabel ${locA.cable.code} tidak berujung di ${location.name}`);
+    }
+    if (locA.core.status === 'DAMAGED') {
+      throw new Error(`Core A (${locA.cable.code} #${locA.core.coreNumber}) berstatus DAMAGED`);
     }
 
-    const existing = db.splices.find(
-      (s) =>
-        s.closureId === location.id &&
-        (s.coreAId === payload.coreAId ||
-          s.coreBId === payload.coreAId ||
-          s.coreAId === payload.coreBId ||
-          s.coreBId === payload.coreBId),
-    );
-    if (existing) {
-      throw new Error(`Salah satu core sudah tersambung di ${location.name} (Splice #${existing.id})`);
+    let locB: ReturnType<typeof findCoreLocation> = null;
+    let targetSiteBId: number | null = null;
+
+    if (endpointBKind === 'CABLE') {
+      locB = findCoreLocation(db, payload.coreBId!);
+      if (!locB) throw new Error('Core B tidak ditemukan');
+      if (!locB.cable.ends.some((e) => e.siteId === location.id || e.closureId === location.id)) {
+        throw new Error(`Core B: kabel ${locB.cable.code} tidak berujung di ${location.name}`);
+      }
+      if (locB.core.status === 'DAMAGED') {
+        throw new Error(`Core B (${locB.cable.code} #${locB.core.coreNumber}) berstatus DAMAGED`);
+      }
+    } else {
+      if (payload.targetSiteBId == null) {
+        throw new Error('Site tujuan untuk Endpoint B wajib dipilih.');
+      }
+      const targetSite = db.sites.find((st) => st.id === payload.targetSiteBId);
+      if (!targetSite) throw new Error(`Site tujuan ID ${payload.targetSiteBId} tidak ditemukan.`);
+      if (targetSite.id === location.id) {
+        throw new Error('Site tujuan Endpoint B tidak boleh sama dengan lokasi sambungan.');
+      }
+      targetSiteBId = targetSite.id;
+    }
+
+    const checkConflict = (coreId: number) =>
+      db.splices.find(
+        (s) =>
+          s.closureId === location.id &&
+          (s.coreAId === coreId ||
+            s.coreBId === coreId ||
+            (s.branches ?? []).some((b) => b.targetCoreId === coreId)),
+      );
+
+    const conflictA = checkConflict(payload.coreAId);
+    if (conflictA) {
+      throw new Error(`Core A sudah tersambung di ${location.name} (Connection #${conflictA.id})`);
+    }
+    if (locB) {
+      const conflictB = checkConflict(locB.core.id);
+      if (conflictB) {
+        throw new Error(`Core B sudah tersambung di ${location.name} (Connection #${conflictB.id})`);
+      }
     }
 
     if (locA.core.status === 'FREE' || locA.core.status === 'RESERVED') locA.core.status = 'USED';
-    if (locB.core.status === 'FREE' || locB.core.status === 'RESERVED') locB.core.status = 'USED';
+    if (locB && (locB.core.status === 'FREE' || locB.core.status === 'RESERVED')) {
+      locB.core.status = 'USED';
+    }
+
+    const rawBranches: RawBranch[] = [];
+    for (const br of payload.branches ?? []) {
+      rawBranches.push(buildBranchRecord(db, location.id, location.name, br));
+    }
 
     const newSplice: RawSplice = {
       id: db.nextId.splice++,
       closureId: payload.closureId,
       coreAId: payload.coreAId,
-      coreBId: payload.coreBId,
+      endpointBKind,
+      coreBId: locB ? locB.core.id : null,
+      targetSiteBId,
       spliceType: payload.spliceType ?? 'FUSION',
       lossDb: payload.lossDb ?? null,
       trayNo: payload.trayNo ?? null,
       splicedAt: payload.splicedAt ?? new Date().toISOString(),
       note: payload.note?.trim() || null,
+      branches: rawBranches,
     };
     db.splices.push(newSplice);
     saveDb(db);
     return toSpliceView(db, newSplice);
+  },
+
+  updateSplice(id: number, payload: UpdateSplicePayload): Splice {
+    const db = loadDb();
+    const idx = db.splices.findIndex((s) => s.id === id);
+    if (idx === -1) throw new Error(`Connection ID ${id} tidak ditemukan.`);
+    const current = db.splices[idx];
+
+    const nextClosureId = payload.closureId ?? current.closureId;
+    const location = resolveLocationSummary(db, nextClosureId);
+    if (!location) throw new Error(`Site/Closure ID ${nextClosureId} tidak ditemukan`);
+
+    const nextCoreAId = payload.coreAId ?? current.coreAId;
+    const nextEndpointBKind: EndpointKind =
+      payload.endpointBKind ??
+      (payload.targetSiteBId !== undefined
+        ? 'SITE'
+        : payload.coreBId !== undefined
+          ? 'CABLE'
+          : current.endpointBKind ?? (current.targetSiteBId ? 'SITE' : 'CABLE'));
+
+    const nextCoreBId =
+      nextEndpointBKind === 'CABLE' ? (payload.coreBId ?? current.coreBId) : null;
+    const nextTargetSiteBId =
+      nextEndpointBKind === 'SITE' ? (payload.targetSiteBId ?? current.targetSiteBId ?? null) : null;
+
+    if (nextEndpointBKind === 'CABLE' && (nextCoreBId == null || nextCoreAId === nextCoreBId)) {
+      throw new Error('Core B wajib dipilih dan tidak boleh sama dengan Core A.');
+    }
+
+    const locA = findCoreLocation(db, nextCoreAId);
+    if (!locA) throw new Error('Core A tidak ditemukan');
+    if (!locA.cable.ends.some((e) => e.siteId === location.id || e.closureId === location.id)) {
+      throw new Error(`Core A: kabel ${locA.cable.code} tidak berujung di ${location.name}`);
+    }
+    if (locA.core.status === 'DAMAGED') {
+      throw new Error(`Core A (${locA.cable.code} #${locA.core.coreNumber}) berstatus DAMAGED`);
+    }
+
+    let locB: ReturnType<typeof findCoreLocation> = null;
+    if (nextEndpointBKind === 'CABLE') {
+      locB = findCoreLocation(db, nextCoreBId!);
+      if (!locB) throw new Error('Core B tidak ditemukan');
+      if (!locB.cable.ends.some((e) => e.siteId === location.id || e.closureId === location.id)) {
+        throw new Error(`Core B: kabel ${locB.cable.code} tidak berujung di ${location.name}`);
+      }
+      if (locB.core.status === 'DAMAGED') {
+        throw new Error(`Core B (${locB.cable.code} #${locB.core.coreNumber}) berstatus DAMAGED`);
+      }
+    } else {
+      if (nextTargetSiteBId == null) {
+        throw new Error('Site tujuan untuk Endpoint B wajib dipilih.');
+      }
+      const targetSite = db.sites.find((st) => st.id === nextTargetSiteBId);
+      if (!targetSite) throw new Error(`Site tujuan ID ${nextTargetSiteBId} tidak ditemukan.`);
+      if (targetSite.id === location.id) {
+        throw new Error('Site tujuan Endpoint B tidak boleh sama dengan lokasi sambungan.');
+      }
+    }
+
+    const checkOtherConflict = (coreId: number) =>
+      db.splices.find(
+        (s) =>
+          s.id !== id &&
+          s.closureId === location.id &&
+          (s.coreAId === coreId ||
+            s.coreBId === coreId ||
+            (s.branches ?? []).some((b) => b.targetCoreId === coreId)),
+      );
+
+    const conflictA = checkOtherConflict(nextCoreAId);
+    if (conflictA) {
+      throw new Error(`Core A sudah tersambung di ${location.name} (Connection #${conflictA.id})`);
+    }
+    if (locB) {
+      const conflictB = checkOtherConflict(locB.core.id);
+      if (conflictB) {
+        throw new Error(`Core B sudah tersambung di ${location.name} (Connection #${conflictB.id})`);
+      }
+    }
+
+    const oldCoreIds = [current.coreAId, current.coreBId].filter(
+      (cid): cid is number => cid != null,
+    );
+
+    if (locA.core.status === 'FREE' || locA.core.status === 'RESERVED') locA.core.status = 'USED';
+    if (locB && (locB.core.status === 'FREE' || locB.core.status === 'RESERVED')) {
+      locB.core.status = 'USED';
+    }
+
+    const updated: RawSplice = {
+      ...current,
+      closureId: nextClosureId,
+      coreAId: nextCoreAId,
+      endpointBKind: nextEndpointBKind,
+      coreBId: locB ? locB.core.id : null,
+      targetSiteBId: nextTargetSiteBId,
+      spliceType: payload.spliceType ?? current.spliceType,
+      lossDb: payload.lossDb !== undefined ? payload.lossDb : current.lossDb,
+      trayNo: payload.trayNo !== undefined ? payload.trayNo : current.trayNo,
+      splicedAt: payload.splicedAt !== undefined ? payload.splicedAt : current.splicedAt,
+      note: payload.note !== undefined ? payload.note?.trim() || null : current.note,
+    };
+    db.splices[idx] = updated;
+
+    for (const oldId of oldCoreIds) {
+      if (!isCoreReferencedInSplices(db, oldId)) {
+        const oldLoc = findCoreLocation(db, oldId);
+        if (oldLoc && oldLoc.core.status === 'USED') {
+          oldLoc.core.status = 'FREE';
+        }
+      }
+    }
+
+    saveDb(db);
+    return toSpliceView(db, updated);
+  },
+
+  addSpliceBranch(spliceId: number, payload: CreateBranchPayload): Splice {
+    const db = loadDb();
+    const idx = db.splices.findIndex((s) => s.id === spliceId);
+    if (idx === -1) throw new Error(`Connection ID ${spliceId} tidak ditemukan.`);
+    const current = db.splices[idx];
+    const location = resolveLocationSummary(db, current.closureId);
+    if (!location) throw new Error('Lokasi sambungan tidak ditemukan.');
+
+    const record = buildBranchRecord(db, current.closureId, location.name, payload);
+    const updated: RawSplice = {
+      ...current,
+      branches: [...(current.branches ?? []), record],
+    };
+    db.splices[idx] = updated;
+    saveDb(db);
+    return toSpliceView(db, updated);
+  },
+
+  removeSpliceBranch(spliceId: number, branchId: number): Splice {
+    const db = loadDb();
+    const idx = db.splices.findIndex((s) => s.id === spliceId);
+    if (idx === -1) throw new Error(`Connection ID ${spliceId} tidak ditemukan.`);
+    const current = db.splices[idx];
+    const removed = (current.branches ?? []).find((b) => b.id === branchId);
+    if (!removed) throw new Error(`Branch ID ${branchId} tidak ditemukan.`);
+
+    const updated: RawSplice = {
+      ...current,
+      branches: (current.branches ?? []).filter((b) => b.id !== branchId),
+    };
+    db.splices[idx] = updated;
+
+    if (removed.targetCoreId != null && !isCoreReferencedInSplices(db, removed.targetCoreId)) {
+      const loc = findCoreLocation(db, removed.targetCoreId);
+      if (loc && loc.core.status === 'USED') {
+        loc.core.status = 'FREE';
+      }
+    }
+
+    saveDb(db);
+    return toSpliceView(db, updated);
   },
 
   deleteSplice(id: number) {
@@ -937,9 +1260,14 @@ export const demoStore = {
     if (!splice) throw new Error(`Splice ID ${id} tidak ditemukan`);
     db.splices = db.splices.filter((s) => s.id !== id);
 
-    for (const coreId of [splice.coreAId, splice.coreBId]) {
-      const stillUsed = db.splices.some((s) => s.coreAId === coreId || s.coreBId === coreId);
-      if (!stillUsed) {
+    const affectedCoreIds = [
+      splice.coreAId,
+      splice.coreBId,
+      ...(splice.branches ?? []).map((b) => b.targetCoreId),
+    ].filter((cid): cid is number => cid != null);
+
+    for (const coreId of affectedCoreIds) {
+      if (!isCoreReferencedInSplices(db, coreId)) {
         const loc = findCoreLocation(db, coreId);
         if (loc && loc.core.status === 'USED') {
           loc.core.status = 'FREE';
@@ -1178,6 +1506,52 @@ export const demoStore = {
       });
     }
 
+    for (const sp of db.splices) {
+      const src = `site-${sp.closureId}`;
+      if (!nodeIds.has(src)) continue;
+
+      if (sp.endpointBKind === 'SITE' && sp.targetSiteBId != null) {
+        const dst = `site-${sp.targetSiteBId}`;
+        if (nodeIds.has(dst)) {
+          edges.push({
+            id: `splice-direct-${sp.id}`,
+            type: 'CABLE_END',
+            source: src,
+            target: dst,
+            label: 'DIRECT',
+            data: {
+              spliceId: sp.id,
+              isBranch: true,
+              lossDb: sp.lossDb,
+              note: sp.note,
+            },
+          });
+        }
+      }
+
+      for (const br of sp.branches ?? []) {
+        if (br.targetKind === 'SITE' && br.targetSiteId != null) {
+          const dst = `site-${br.targetSiteId}`;
+          if (nodeIds.has(dst)) {
+            edges.push({
+              id: `branch-${sp.id}-${br.id}`,
+              type: 'CABLE_END',
+              source: src,
+              target: dst,
+              label: br.cableName || 'BRANCH',
+              data: {
+                spliceId: sp.id,
+                branchId: br.id,
+                isBranch: true,
+                lossDb: br.lossDb,
+                note: br.note,
+              },
+            });
+          }
+        }
+      }
+    }
+
     return {
       mode,
       nodes,
@@ -1372,8 +1746,20 @@ function buildLocalGraph(db: DemoDb) {
 
   for (const s of db.splices) {
     spliceByClosureCore.set(`${s.closureId}:${s.coreAId}`, s);
-    spliceByClosureCore.set(`${s.closureId}:${s.coreBId}`, s);
-    for (const cid of [s.coreAId, s.coreBId]) {
+    if (s.coreBId != null) {
+      spliceByClosureCore.set(`${s.closureId}:${s.coreBId}`, s);
+    }
+    for (const br of s.branches ?? []) {
+      if (br.targetCoreId != null) {
+        spliceByClosureCore.set(`${s.closureId}:${br.targetCoreId}`, s);
+      }
+    }
+    const refs = [
+      s.coreAId,
+      s.coreBId,
+      ...(s.branches ?? []).map((b) => b.targetCoreId),
+    ].filter((cid): cid is number => cid != null);
+    for (const cid of refs) {
       const l = splicesByCore.get(cid) ?? [];
       l.push(s);
       splicesByCore.set(cid, l);
@@ -1398,8 +1784,12 @@ function buildLocalGraph(db: DemoDb) {
     return null;
   };
 
-  const walk = (startCoreId: number, toward: EndLabel): { hops: TraceHop[]; terminal: TraceTerminal } => {
+  const walk = (
+    startCoreId: number,
+    toward: EndLabel,
+  ): { hops: TraceHop[]; terminal: TraceTerminal; touchedSplices: RawSplice[] } => {
     const hops: TraceHop[] = [];
+    const touchedSplices: RawSplice[] = [];
     const visited = new Set<number>();
     let coreId = startCoreId;
     let direction = toward;
@@ -1409,7 +1799,11 @@ function buildLocalGraph(db: DemoDb) {
       const core = coreById.get(coreId);
       const cable = core ? cableById.get(core.cableId) : undefined;
       if (!core || !cable) {
-        return { hops, terminal: { type: 'INCONSISTENT', location: null, message: `Core ID ${coreId} tidak ditemukan` } };
+        return {
+          hops,
+          touchedSplices,
+          terminal: { type: 'INCONSISTENT', location: null, message: `Core ID ${coreId} tidak ditemukan` },
+        };
       }
       const endFrom = cable.ends.find((e) => e.endLabel === opposite(direction));
       const endTo = cable.ends.find((e) => e.endLabel === direction);
@@ -1428,6 +1822,7 @@ function buildLocalGraph(db: DemoDb) {
       if (!to) {
         return {
           hops,
+          touchedSplices,
           terminal: {
             type: 'INCONSISTENT',
             location: null,
@@ -1441,6 +1836,7 @@ function buildLocalGraph(db: DemoDb) {
         if (to.type === 'CLOSURE' || to.siteType === 'CLOSURE') {
           return {
             hops,
+            touchedSplices,
             terminal: {
               type: 'OPEN_END',
               location: to,
@@ -1448,17 +1844,54 @@ function buildLocalGraph(db: DemoDb) {
             },
           };
         }
-        return { hops, terminal: { type: 'SITE', location: to } };
+        return { hops, touchedSplices, terminal: { type: 'SITE', location: to } };
       }
 
-      const partnerId = splice.coreAId === coreId ? splice.coreBId : splice.coreAId;
+      touchedSplices.push(splice);
+
+      if (
+        (splice.endpointBKind === 'SITE' || splice.targetSiteBId != null) &&
+        splice.coreAId === coreId &&
+        splice.targetSiteBId != null
+      ) {
+        return {
+          hops,
+          touchedSplices,
+          terminal: {
+            type: 'SITE',
+            location: getSite(splice.targetSiteBId),
+          },
+        };
+      }
+
+      const partnerId =
+        splice.coreAId === coreId
+          ? splice.coreBId
+          : splice.coreBId === coreId
+            ? splice.coreAId
+            : splice.coreAId;
+      if (partnerId == null) {
+        return {
+          hops,
+          touchedSplices,
+          terminal: { type: 'SITE', location: to },
+        };
+      }
       if (visited.has(partnerId)) {
-        return { hops, terminal: { type: 'LOOP', location: to, message: 'Jalur berulang (loop)' } };
+        return {
+          hops,
+          touchedSplices,
+          terminal: { type: 'LOOP', location: to, message: 'Jalur berulang (loop)' },
+        };
       }
       const partner = coreById.get(partnerId);
       const partnerCable = partner ? cableById.get(partner.cableId) : undefined;
       if (!partner || !partnerCable) {
-        return { hops, terminal: { type: 'INCONSISTENT', location: to, message: 'Core pasangan tidak ditemukan' } };
+        return {
+          hops,
+          touchedSplices,
+          terminal: { type: 'INCONSISTENT', location: to, message: 'Core pasangan tidak ditemukan' },
+        };
       }
       const atClosure = partnerCable.ends.find(
         (e) => e.siteId === to.id || e.closureId === to.id,
@@ -1466,6 +1899,7 @@ function buildLocalGraph(db: DemoDb) {
       if (!atClosure) {
         return {
           hops,
+          touchedSplices,
           terminal: { type: 'INCONSISTENT', location: to, message: `Kabel ${partnerCable.code} tidak berujung di titik sambung` },
         };
       }
@@ -1481,7 +1915,11 @@ function buildLocalGraph(db: DemoDb) {
       direction = opposite(atClosure.endLabel);
     }
 
-    return { hops, terminal: { type: 'MAX_HOPS', location: null, message: 'Melebihi batas 100 hop' } };
+    return {
+      hops,
+      touchedSplices,
+      terminal: { type: 'MAX_HOPS', location: null, message: 'Melebihi batas 100 hop' },
+    };
   };
 
   const reverseHops = (hops: TraceHop[]): TraceHop[] =>
@@ -1559,10 +1997,41 @@ function buildLocalGraph(db: DemoDb) {
         if (r.terminal.type === 'SITE' && r.terminal.location?.id === toSiteId) {
           paths.push(buildPath(r.hops, startTerminal, r.terminal));
         } else {
-          const key = `${r.terminal.type}:${r.terminal.location?.type ?? '-'}:${r.terminal.location?.id ?? '-'}:${r.terminal.message ?? ''}`;
-          const entry = others.get(key);
-          if (entry) entry.coreCount++;
-          else others.set(key, { terminal: r.terminal, coreCount: 1 });
+          let matchedBranch = false;
+          for (const sp of r.touchedSplices) {
+            for (const br of sp.branches ?? []) {
+              if (br.targetKind === 'SITE' && br.targetSiteId === toSiteId) {
+                const branchSite = getSite(toSiteId);
+                if (branchSite) {
+                  paths.push(
+                    buildPath(r.hops, startTerminal, { type: 'SITE', location: branchSite }),
+                  );
+                  matchedBranch = true;
+                }
+              } else if (br.targetKind === 'CABLE' && br.targetCoreId != null) {
+                const brCore = coreById.get(br.targetCoreId);
+                const brCable = brCore ? cableById.get(brCore.cableId) : undefined;
+                const atSite = brCable?.ends.find(
+                  (e) => e.siteId === sp.closureId || e.closureId === sp.closureId,
+                );
+                if (atSite) {
+                  const brWalk = walk(br.targetCoreId, opposite(atSite.endLabel));
+                  if (brWalk.terminal.type === 'SITE' && brWalk.terminal.location?.id === toSiteId) {
+                    paths.push(
+                      buildPath([...r.hops, ...brWalk.hops], startTerminal, brWalk.terminal),
+                    );
+                    matchedBranch = true;
+                  }
+                }
+              }
+            }
+          }
+          if (!matchedBranch) {
+            const key = `${r.terminal.type}:${r.terminal.location?.type ?? '-'}:${r.terminal.location?.id ?? '-'}:${r.terminal.message ?? ''}`;
+            const entry = others.get(key);
+            if (entry) entry.coreCount++;
+            else others.set(key, { terminal: r.terminal, coreCount: 1 });
+          }
         }
       }
     }

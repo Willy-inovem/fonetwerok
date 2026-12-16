@@ -84,7 +84,12 @@ export function CablesView({
   }, [cables, apiConfig]);
 
   const cableHasSplices = (cableId: number) =>
-    splices.some((s) => s.coreA.cable.id === cableId || s.coreB.cable.id === cableId);
+    splices.some(
+      (s) =>
+        s.coreA.cable.id === cableId ||
+        s.coreB?.cable.id === cableId ||
+        (s.branches ?? []).some((b) => b.targetCore?.cable.id === cableId),
+    );
 
   const cableHasUsedTubeOrCore = (cable: Cable) => {
     if (cableHasSplices(cable.id)) return true;

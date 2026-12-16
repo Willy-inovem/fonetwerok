@@ -61,7 +61,14 @@ export function CoreMatrixModal({
   const spliceByCoreId = new Map<number, Splice>();
   for (const s of splices) {
     spliceByCoreId.set(s.coreA.id, s);
-    spliceByCoreId.set(s.coreB.id, s);
+    if (s.coreB) {
+      spliceByCoreId.set(s.coreB.id, s);
+    }
+    for (const br of s.branches ?? []) {
+      if (br.targetCore) {
+        spliceByCoreId.set(br.targetCore.id, s);
+      }
+    }
   }
 
   const handleChangeCoreStatus = async (core: Core, nextStatus: CoreStatus) => {
@@ -182,10 +189,14 @@ export function CoreMatrixModal({
                       {visibleCores.map((core) => {
                         const cMeta = getFiberColorMeta(core.color);
                         const activeSplice = spliceByCoreId.get(core.id);
+                        const isBranchCore =
+                          activeSplice !== undefined &&
+                          activeSplice.coreA.id !== core.id &&
+                          activeSplice.coreB?.id !== core.id;
                         const partner =
                           activeSplice &&
                           (activeSplice.coreA.id === core.id
-                            ? activeSplice.coreB
+                            ? (activeSplice.coreB ?? null)
                             : activeSplice.coreA);
 
                         const cardStyle =
@@ -230,12 +241,23 @@ export function CoreMatrixModal({
                               <CoreStatusBadge status={core.status} />
                             </div>
 
-                            {activeSplice && partner ? (
-                              <div className="rounded-lg bg-white/90 px-2.5 py-1.5 text-[11px] text-slate-700 border border-emerald-200">
-                                <span className="font-semibold text-emerald-800">
-                                  Tersambung di {activeSplice.closure.code}:
-                                </span>{' '}
-                                → {partner.cable.code} T{partner.tubeNumber}/C{partner.coreNumber}
+                            {activeSplice ? (
+                              <div className="rounded-lg bg-white/90 px-2.5 py-1.5 text-[11px] text-slate-700 border border-emerald-200 space-y-0.5">
+                                <div>
+                                  <span className="font-semibold text-emerald-800">
+                                    {isBranchCore ? 'Cabang' : 'Tersambung'} di {activeSplice.closure.code}:
+                                  </span>{' '}
+                                  {partner
+                                    ? `→ ${partner.cable.code} T${partner.tubeNumber}/C${partner.coreNumber}`
+                                    : activeSplice.targetSiteB
+                                      ? `→ Site ${activeSplice.targetSiteB.name} (${activeSplice.targetSiteB.type})`
+                                      : 'Endpoint Site'}
+                                </div>
+                                {(activeSplice.branches?.length ?? 0) > 0 && (
+                                  <div className="text-[10px] text-violet-700 font-medium">
+                                    +{activeSplice.branches?.length} branching aktif
+                                  </div>
+                                )}
                               </div>
                             ) : (
                               <div className="text-[11px] text-slate-500">

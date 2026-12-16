@@ -403,6 +403,7 @@ export function TopologyView({
                     if (!p1 || !p2) return null;
 
                     const isCableEdge = edge.type === 'CABLE' || edge.type === 'CABLE_END';
+                    const isBranchEdge = Boolean(edge.data?.isBranch);
                     const isHighlighted =
                       edge.label && highlightedCablesSet.has(edge.label.toUpperCase());
                     const isSelected = selectedEdge?.id === edge.id;
@@ -415,7 +416,9 @@ export function TopologyView({
                           ? '#34d399'
                           : edge.type === 'LOCATED_IN'
                             ? '#fbbf24'
-                            : '#64748b';
+                            : isBranchEdge
+                              ? '#a78bfa'
+                              : '#64748b';
 
                     const midX = (p1.x + p2.x) / 2;
                     const midY = (p1.y + p2.y) / 2;
@@ -439,19 +442,19 @@ export function TopologyView({
                           y2={p2.y}
                           stroke={strokeColor}
                           strokeWidth={isHighlighted || isSelected ? 4.5 : isCableEdge ? 2.8 : 1.4}
-                          strokeDasharray={isCableEdge ? undefined : '5 4'}
+                          strokeDasharray={isBranchEdge ? '6 4' : isCableEdge ? undefined : '5 4'}
                           opacity={isCableEdge ? 0.95 : 0.6}
                         />
                         {edge.label ? (
                           <g transform={`translate(${midX}, ${midY})`}>
                             <rect
-                              x={-36}
+                              x={-Math.max(72, edge.label.length * 7 + 16) / 2}
                               y={-11}
-                              width={72}
+                              width={Math.max(72, edge.label.length * 7 + 16)}
                               height={22}
                               rx={6}
-                              fill={isHighlighted ? '#083344' : '#0f172a'}
-                              stroke={isHighlighted ? '#22d3ee' : '#334155'}
+                              fill={isHighlighted ? '#083344' : isBranchEdge ? '#2e1065' : '#0f172a'}
+                              stroke={isHighlighted ? '#22d3ee' : isBranchEdge ? '#a78bfa' : '#334155'}
                               strokeWidth={1}
                             />
                             <text
