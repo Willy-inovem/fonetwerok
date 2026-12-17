@@ -22,6 +22,7 @@ import type {
   TraceImpactResponse,
   TracePath,
   TraceSitesResponse,
+  UpdateBranchPayload,
   UpdateCablePayload,
   UpdateSitePayload,
   UpdateSplicePayload,
@@ -317,6 +318,20 @@ export const apiClient = {
     if (cfg.mode === 'demo') return demoStore.addSpliceBranch(spliceId, payload);
     const res = await requestJson<Splice>(cfg, `/splices/${spliceId}/branches`, {
       method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    return res.data;
+  },
+
+  async updateSpliceBranch(
+    cfg: ApiClientConfig,
+    spliceId: number,
+    branchId: number,
+    payload: UpdateBranchPayload,
+  ): Promise<Splice> {
+    if (cfg.mode === 'demo') return demoStore.updateSpliceBranch(spliceId, branchId, payload);
+    const res = await requestJson<Splice>(cfg, `/splices/${spliceId}/branches/${branchId}`, {
+      method: 'PATCH',
       body: JSON.stringify(payload),
     });
     return res.data;

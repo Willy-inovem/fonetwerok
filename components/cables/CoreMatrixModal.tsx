@@ -243,6 +243,11 @@ export function CoreMatrixModal({
 
                             {activeSplice ? (
                               <div className="rounded-lg bg-white/90 px-2.5 py-1.5 text-[11px] text-slate-700 border border-emerald-200 space-y-0.5">
+                                {activeSplice.name ? (
+                                  <div className="font-semibold text-slate-900 truncate" title={activeSplice.name}>
+                                    {activeSplice.name} (#{activeSplice.id})
+                                  </div>
+                                ) : null}
                                 <div>
                                   <span className="font-semibold text-emerald-800">
                                     {isBranchCore ? 'Cabang' : 'Tersambung'} di {activeSplice.closure.code}:

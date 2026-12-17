@@ -132,6 +132,7 @@ export interface ConnectionBranch {
 
 export interface Splice {
   id: number;
+  name?: string | null;
   closure: { id: number; code: string; name: string };
   coreA: SpliceCoreView;
   endpointBKind?: EndpointKind;
@@ -222,10 +223,14 @@ export interface TraceLocation {
 
 export interface TraceSpliceInfo {
   id: number;
+  name?: string | null;
   closure: TraceLocation;
   spliceType: string;
   lossDb: number | null;
   trayNo: number | null;
+  isBranch?: boolean;
+  branchCableName?: string | null;
+  branchNote?: string | null;
 }
 
 export interface TraceHop {
@@ -243,6 +248,7 @@ export interface TraceTerminal {
   type: TerminalType;
   location: TraceLocation | null;
   message?: string;
+  viaSplice?: TraceSpliceInfo | null;
 }
 
 export interface TracePathSummary {
@@ -264,6 +270,7 @@ export interface TracePath {
   end: TraceTerminal;
   summary: TracePathSummary;
   hops: TraceHop[];
+  branchPaths?: TracePath[];
 }
 
 export interface TraceOtherOutcome {
@@ -284,6 +291,15 @@ export interface TraceCircuitResponse extends TraceSitesResponse {
   circuit: { id: number; name: string };
 }
 
+export interface TraceImpactPathDetail {
+  start: TraceTerminal;
+  end: TraceTerminal;
+  summary: TracePathSummary;
+  hops?: TraceHop[];
+  matchedCircuits?: { id: number; name: string; clientName?: string | null }[];
+  matchedClients?: { id: number; name: string; siteName: string }[];
+}
+
 export interface TraceImpactResponse {
   target: { type: 'CABLE' | 'CLOSURE' | 'SITE'; id: number; code?: string; name: string };
   summary: {
@@ -298,6 +314,8 @@ export interface TraceImpactResponse {
     type: string;
     pathCount: number;
     clients: { id: number; name: string; status: string }[];
+    affectedCables?: string[];
+    affectedCores?: string[];
   }[];
   circuits: {
     id: number;
@@ -306,13 +324,11 @@ export interface TraceImpactResponse {
     siteBId: number;
     status: string;
     client?: { id: number; name: string } | null;
+    pathIndices?: number[];
+    affectedCables?: string[];
+    affectedCores?: string[];
   }[];
-  paths: {
-    start: TraceTerminal;
-    end: TraceTerminal;
-    summary: TracePathSummary;
-    hops?: TraceHop[];
-  }[];
+  paths: TraceImpactPathDetail[];
 }
 
 export interface CableEndInput {
@@ -365,6 +381,7 @@ export interface CreateClosurePayload {
 }
 
 export interface CreateBranchPayload {
+  id?: number;
   targetKind: EndpointKind;
   targetSiteId?: number;
   targetCoreId?: number;
@@ -373,7 +390,10 @@ export interface CreateBranchPayload {
   note?: string;
 }
 
+export type UpdateBranchPayload = Partial<CreateBranchPayload>;
+
 export interface CreateSplicePayload {
+  name?: string;
   closureId: number;
   coreAId: number;
   endpointBKind?: EndpointKind;

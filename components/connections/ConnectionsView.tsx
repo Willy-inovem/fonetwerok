@@ -8,6 +8,7 @@ import type {
   Circuit,
   Client,
   ClosureCoresResponse,
+  ConnectionBranch,
   CreateBranchPayload,
   EndpointKind,
   Site,
@@ -16,6 +17,18 @@ import type {
   SpliceTargetSite,
   SpliceType,
 } from '@/lib/types';
+
+interface ModalBranchItem {
+  localKey: string;
+  existingBranchId?: number;
+  dirty?: boolean;
+  targetKind: EndpointKind;
+  targetSiteId?: number;
+  targetCoreId?: number;
+  cableName?: string;
+  lossDb?: number;
+  note?: string;
+}
 import { ModalDialog } from '../ui/ModalDialog';
 import { CoreStatusBadge, SiteTypeBadge } from '../ui/StatusBadge';
 
@@ -115,12 +128,15 @@ export function ConnectionsView({
   const [spliceType, setSpliceType] = useState<SpliceType>('FUSION');
   const [lossDb, setLossDb] = useState('0.05');
   const [trayNo, setTrayNo] = useState('1');
+  const [connectionName, setConnectionName] = useState('');
   const [note, setNote] = useState('');
   const [savingSplice, setSavingSplice] = useState(false);
   const [spliceError, setSpliceError] = useState<string | null>(null);
 
-  // Percabangan awal opsional saat Create Connection
-  const [draftBranches, setDraftBranches] = useState<CreateBranchPayload[]>([]);
+  // Percabangan (Branching) saat Create maupun Edit Connection
+  const [modalBranches, setModalBranches] = useState<ModalBranchItem[]>([]);
+  const [removedBranchIds, setRemovedBranchIds] = useState<number[]>([]);
+  const [editingModalBranchKey, setEditingModalBranchKey] = useState<string | null>(null);
   const [showDraftBranchForm, setShowDraftBranchForm] = useState(false);
   const [draftBrKind, setDraftBrKind] = useState<EndpointKind>('SITE');
   const [draftBrSiteId, setDraftBrSiteId] = useState('');
@@ -134,8 +150,10 @@ export function ConnectionsView({
   const [detailSpliceId, setDetailSpliceId] = useState<number | null>(null);
   const [removingBranchId, setRemovingBranchId] = useState<number | null>(null);
 
-  // Modal Tambah Branching langsung dari Connection
+  // Modal Tambah / Edit Branching langsung dari Detail Connection
   const [branchModalSpliceId, setBranchModalSpliceId] = useState<number | null>(null);
+  const [editingBranch, setEditingBranch] = useState<ConnectionBranch | null>(null);
+  const pendingBranchEditRef = useRef<ConnectionBranch | null>(null);
   const [branchClosureCores, setBranchClosureCores] = useState<ClosureCoresResponse | null>(null);
   const [loadingBranchCores, setLoadingBranchCores] = useState(false);
   const [branchTargetKind, setBranchTargetKind] = useState<EndpointKind>('SITE');
@@ -238,7 +256,7 @@ export function ConnectionsView({
     };
   }, [spliceModalOpen, selectedClosureId, apiConfig, onNotify]);
 
-  // Muat daftar kabel & core saat membuka modal Tambah Branching
+  // Muat daftar kabel & core saat membuka modal Tambah / Edit Branching
   useEffect(() => {
     if (!branchModalSplice) return;
     let active = true;
@@ -247,6 +265,19 @@ export function ConnectionsView({
       .then((res) => {
         if (!active) return;
         setBranchClosureCores(res);
+        const pendingBr = pendingBranchEditRef.current;
+        if (pendingBr) {
+          pendingBranchEditRef.current = null;
+          if (pendingBr.targetKind === 'CABLE' && pendingBr.targetCore) {
+            setBranchCableId(String(pendingBr.targetCore.cable.id));
+            setBranchCoreId(String(pendingBr.targetCore.id));
+          } else {
+            const first = res.cables[0]?.cable.id ? String(res.cables[0].cable.id) : '';
+            setBranchCableId(first);
+            setBranchCoreId('');
+          }
+          return;
+        }
         const first = res.cables[0]?.cable.id ? String(res.cables[0].cable.id) : '';
         setBranchCableId(first);
         setBranchCoreId('');
@@ -267,10 +298,14 @@ export function ConnectionsView({
   }, [branchModalSplice, apiConfig, onNotify]);
 
   const resetDraftBranchForm = () => {
+    setEditingModalBranchKey(null);
     setDraftBrKind('SITE');
     const firstTargetSite = sites.find((s) => String(s.id) !== selectedClosureId);
     setDraftBrSiteId(firstTargetSite ? String(firstTargetSite.id) : '');
-    setDraftBrCableId('');
+    const firstCable = closureCoresData?.cables[0]?.cable.id
+      ? String(closureCoresData.cables[0].cable.id)
+      : '';
+    setDraftBrCableId(firstCable);
     setDraftBrCoreId('');
     setDraftBrCableName('');
     setDraftBrLossDb('');
@@ -296,8 +331,11 @@ export function ConnectionsView({
     setSpliceType('FUSION');
     setLossDb('0.05');
     setTrayNo('1');
+    setConnectionName('');
     setNote('');
-    setDraftBranches([]);
+    setModalBranches([]);
+    setRemovedBranchIds([]);
+    setEditingModalBranchKey(null);
     setShowDraftBranchForm(false);
     resetDraftBranchForm();
     setSpliceModalOpen(true);
@@ -321,14 +359,31 @@ export function ConnectionsView({
     setSpliceType(sp.spliceType);
     setLossDb(sp.lossDb !== null && sp.lossDb !== undefined ? String(sp.lossDb) : '');
     setTrayNo(sp.trayNo !== null && sp.trayNo !== undefined ? String(sp.trayNo) : '');
+    setConnectionName(sp.name ?? '');
     setNote(sp.note ?? '');
-    setDraftBranches([]);
+    setModalBranches(
+      (sp.branches ?? []).map((br) => ({
+        localKey: `existing-${br.id}`,
+        existingBranchId: br.id,
+        dirty: false,
+        targetKind: br.targetKind,
+        targetSiteId: br.targetSite?.id,
+        targetCoreId: br.targetCore?.id,
+        cableName: br.cableName ?? undefined,
+        lossDb: br.lossDb ?? undefined,
+        note: br.note ?? undefined,
+      })),
+    );
+    setRemovedBranchIds([]);
+    setEditingModalBranchKey(null);
     setShowDraftBranchForm(false);
     setSpliceModalOpen(true);
   };
 
   const openAddBranchModal = (sp: Splice) => {
     const firstSite = sites.find((s) => s.id !== sp.closure.id);
+    pendingBranchEditRef.current = null;
+    setEditingBranch(null);
     setBranchError(null);
     setBranchClosureCores(null);
     setLoadingBranchCores(true);
@@ -339,6 +394,25 @@ export function ConnectionsView({
     setBranchCableName('');
     setBranchLossDb('');
     setBranchNote('');
+    setBranchModalSpliceId(sp.id);
+  };
+
+  const openEditBranchModal = (sp: Splice, br: ConnectionBranch) => {
+    const firstSite = sites.find((s) => s.id !== sp.closure.id);
+    pendingBranchEditRef.current = br;
+    setEditingBranch(br);
+    setBranchError(null);
+    setBranchClosureCores(null);
+    setLoadingBranchCores(true);
+    setBranchTargetKind(br.targetKind);
+    setBranchSiteId(
+      br.targetSite ? String(br.targetSite.id) : firstSite ? String(firstSite.id) : '',
+    );
+    setBranchCableId(br.targetCore ? String(br.targetCore.cable.id) : '');
+    setBranchCoreId(br.targetCore ? String(br.targetCore.id) : '');
+    setBranchCableName(br.cableName ?? '');
+    setBranchLossDb(br.lossDb != null ? String(br.lossDb) : '');
+    setBranchNote(br.note ?? '');
     setBranchModalSpliceId(sp.id);
   };
 
@@ -368,8 +442,58 @@ export function ConnectionsView({
     ? sites.filter((s) => s.id !== branchModalSplice.closure.id)
     : [];
 
-  const handleAddDraftBranch = () => {
+  const isCoreOwnedByEditingSplice = (coreIdNum: number) => {
+    if (!editingSplice) return false;
+    if (editingSplice.coreA.id === coreIdNum || editingSplice.coreB?.id === coreIdNum) {
+      return true;
+    }
+    return (editingSplice.branches ?? []).some((b) => b.targetCore?.id === coreIdNum);
+  };
+
+  const handleStartEditModalBranch = (br: ModalBranchItem) => {
     setSpliceError(null);
+    setEditingModalBranchKey(br.localKey);
+    setDraftBrKind(br.targetKind);
+    if (br.targetKind === 'SITE') {
+      const firstTargetSite = sites.find((s) => String(s.id) !== selectedClosureId);
+      setDraftBrSiteId(
+        br.targetSiteId != null
+          ? String(br.targetSiteId)
+          : firstTargetSite
+            ? String(firstTargetSite.id)
+            : '',
+      );
+      setDraftBrCableId('');
+      setDraftBrCoreId('');
+    } else {
+      const matchedCable = (closureCoresData?.cables ?? []).find((entry) =>
+        entry.tubes.some((t) => t.cores.some((c) => c.id === br.targetCoreId)),
+      );
+      setDraftBrCableId(matchedCable ? String(matchedCable.cable.id) : '');
+      setDraftBrCoreId(br.targetCoreId != null ? String(br.targetCoreId) : '');
+    }
+    setDraftBrCableName(br.cableName ?? '');
+    setDraftBrLossDb(br.lossDb != null ? String(br.lossDb) : '');
+    setDraftBrNote(br.note ?? '');
+    setShowDraftBranchForm(true);
+  };
+
+  const handleRemoveModalBranch = (br: ModalBranchItem) => {
+    setModalBranches((prev) => prev.filter((item) => item.localKey !== br.localKey));
+    if (br.existingBranchId !== undefined) {
+      setRemovedBranchIds((prev) =>
+        prev.includes(br.existingBranchId!) ? prev : [...prev, br.existingBranchId!],
+      );
+    }
+    if (editingModalBranchKey === br.localKey) {
+      resetDraftBranchForm();
+      setShowDraftBranchForm(false);
+    }
+  };
+
+  const handleAddOrUpdateModalBranch = () => {
+    setSpliceError(null);
+    let nextItem: ModalBranchItem;
     if (draftBrKind === 'SITE') {
       if (!draftBrSiteId) {
         const msg = 'Pilih Site tujuan branching terlebih dahulu.';
@@ -383,16 +507,19 @@ export function ConnectionsView({
         onNotify('error', msg);
         return;
       }
-      setDraftBranches((prev) => [
-        ...prev,
-        {
-          targetKind: 'SITE',
-          targetSiteId: Number(draftBrSiteId),
-          cableName: draftBrCableName.trim() || undefined,
-          lossDb: draftBrLossDb.trim() === '' ? undefined : Number(draftBrLossDb),
-          note: draftBrNote.trim() || undefined,
-        },
-      ]);
+      const existingItem = editingModalBranchKey
+        ? modalBranches.find((b) => b.localKey === editingModalBranchKey)
+        : undefined;
+      nextItem = {
+        localKey: existingItem?.localKey ?? `new-${Date.now()}-${Math.random()}`,
+        existingBranchId: existingItem?.existingBranchId,
+        dirty: existingItem?.existingBranchId !== undefined,
+        targetKind: 'SITE',
+        targetSiteId: Number(draftBrSiteId),
+        cableName: draftBrCableName.trim() || undefined,
+        lossDb: draftBrLossDb.trim() === '' ? undefined : Number(draftBrLossDb),
+        note: draftBrNote.trim() || undefined,
+      };
     } else {
       if (!draftBrCableId || !draftBrCoreId) {
         const msg = 'Pilih Kabel & Core tujuan branching terlebih dahulu.';
@@ -403,23 +530,38 @@ export function ConnectionsView({
       if (
         draftBrCoreId === coreAId ||
         (endpointBKind === 'CABLE' && draftBrCoreId === coreBId) ||
-        draftBranches.some((b) => String(b.targetCoreId ?? '') === draftBrCoreId)
+        modalBranches.some(
+          (b) =>
+            b.localKey !== editingModalBranchKey &&
+            String(b.targetCoreId ?? '') === draftBrCoreId,
+        )
       ) {
         const msg = 'Core tujuan branching sudah dipakai pada sambungan utama atau cabang lain.';
         setSpliceError(msg);
         onNotify('error', msg);
         return;
       }
-      setDraftBranches((prev) => [
-        ...prev,
-        {
-          targetKind: 'CABLE',
-          targetCoreId: Number(draftBrCoreId),
-          cableName: draftBrCableName.trim() || undefined,
-          lossDb: draftBrLossDb.trim() === '' ? undefined : Number(draftBrLossDb),
-          note: draftBrNote.trim() || undefined,
-        },
-      ]);
+      const existingItem = editingModalBranchKey
+        ? modalBranches.find((b) => b.localKey === editingModalBranchKey)
+        : undefined;
+      nextItem = {
+        localKey: existingItem?.localKey ?? `new-${Date.now()}-${Math.random()}`,
+        existingBranchId: existingItem?.existingBranchId,
+        dirty: existingItem?.existingBranchId !== undefined,
+        targetKind: 'CABLE',
+        targetCoreId: Number(draftBrCoreId),
+        cableName: draftBrCableName.trim() || undefined,
+        lossDb: draftBrLossDb.trim() === '' ? undefined : Number(draftBrLossDb),
+        note: draftBrNote.trim() || undefined,
+      };
+    }
+
+    if (editingModalBranchKey) {
+      setModalBranches((prev) =>
+        prev.map((item) => (item.localKey === editingModalBranchKey ? nextItem : item)),
+      );
+    } else {
+      setModalBranches((prev) => [...prev, nextItem]);
     }
     resetDraftBranchForm();
     setShowDraftBranchForm(false);
@@ -428,6 +570,12 @@ export function ConnectionsView({
   const handleSaveSplice = async (e: React.FormEvent) => {
     e.preventDefault();
     setSpliceError(null);
+    if (!connectionName.trim()) {
+      const msg = 'Nama Connection wajib diisi.';
+      setSpliceError(msg);
+      onNotify('error', msg);
+      return;
+    }
     if (!selectedClosureId) {
       const msg = 'Pilih lokasi titik sambung terlebih dahulu.';
       setSpliceError(msg);
@@ -467,27 +615,85 @@ export function ConnectionsView({
         return;
       }
     }
+    if (showDraftBranchForm && editingModalBranchKey) {
+      const msg = 'Simpan atau batalkan edit cabang terlebih dahulu sebelum menyimpan Connection.';
+      setSpliceError(msg);
+      onNotify('error', msg);
+      return;
+    }
 
     setSavingSplice(true);
     try {
       const parsedLoss = lossDb.trim() === '' ? undefined : Number(lossDb);
       const parsedTray = trayNo.trim() === '' ? undefined : Number(trayNo);
+      const branchPayloads: CreateBranchPayload[] = modalBranches.map((br) => ({
+        id: br.existingBranchId,
+        targetKind: br.targetKind,
+        targetSiteId: br.targetKind === 'SITE' ? br.targetSiteId : undefined,
+        targetCoreId: br.targetKind === 'CABLE' ? br.targetCoreId : undefined,
+        cableName: br.cableName,
+        lossDb: br.lossDb,
+        note: br.note,
+      }));
 
       if (editingSplice) {
-        await apiClient.updateSplice(apiConfig, editingSplice.id, {
-          closureId: Number(selectedClosureId),
-          coreAId: Number(coreAId),
-          endpointBKind,
-          coreBId: endpointBKind === 'CABLE' ? Number(coreBId) : undefined,
-          targetSiteBId: endpointBKind === 'SITE' ? Number(targetSiteBId) : undefined,
-          spliceType,
-          lossDb: parsedLoss,
-          trayNo: parsedTray,
-          note: note.trim(),
-        });
-        onNotify('success', 'Perubahan sambungan (Connection) berhasil disimpan.');
+        if (apiConfig.mode === 'demo') {
+          await apiClient.updateSplice(apiConfig, editingSplice.id, {
+            name: connectionName.trim(),
+            closureId: Number(selectedClosureId),
+            coreAId: Number(coreAId),
+            endpointBKind,
+            coreBId: endpointBKind === 'CABLE' ? Number(coreBId) : undefined,
+            targetSiteBId: endpointBKind === 'SITE' ? Number(targetSiteBId) : undefined,
+            spliceType,
+            lossDb: parsedLoss,
+            trayNo: parsedTray,
+            note: note.trim(),
+            branches: branchPayloads,
+          });
+        } else {
+          for (const remId of removedBranchIds) {
+            await apiClient.removeSpliceBranch(apiConfig, editingSplice.id, remId);
+          }
+          await apiClient.updateSplice(apiConfig, editingSplice.id, {
+            name: connectionName.trim(),
+            closureId: Number(selectedClosureId),
+            coreAId: Number(coreAId),
+            endpointBKind,
+            coreBId: endpointBKind === 'CABLE' ? Number(coreBId) : undefined,
+            targetSiteBId: endpointBKind === 'SITE' ? Number(targetSiteBId) : undefined,
+            spliceType,
+            lossDb: parsedLoss,
+            trayNo: parsedTray,
+            note: note.trim(),
+          });
+          for (const br of modalBranches) {
+            const brPayload: CreateBranchPayload = {
+              targetKind: br.targetKind,
+              targetSiteId: br.targetKind === 'SITE' ? br.targetSiteId : undefined,
+              targetCoreId: br.targetKind === 'CABLE' ? br.targetCoreId : undefined,
+              cableName: br.cableName,
+              lossDb: br.lossDb,
+              note: br.note,
+            };
+            if (br.existingBranchId !== undefined) {
+              if (br.dirty) {
+                await apiClient.updateSpliceBranch(
+                  apiConfig,
+                  editingSplice.id,
+                  br.existingBranchId,
+                  brPayload,
+                );
+              }
+            } else {
+              await apiClient.addSpliceBranch(apiConfig, editingSplice.id, brPayload);
+            }
+          }
+        }
+        onNotify('success', 'Perubahan sambungan (Connection) & branching berhasil disimpan.');
       } else {
         await apiClient.createSplice(apiConfig, {
+          name: connectionName.trim(),
           closureId: Number(selectedClosureId),
           coreAId: Number(coreAId),
           endpointBKind,
@@ -497,7 +703,7 @@ export function ConnectionsView({
           lossDb: parsedLoss,
           trayNo: parsedTray,
           note: note.trim() || undefined,
-          branches: draftBranches.length > 0 ? draftBranches : undefined,
+          branches: branchPayloads.length > 0 ? branchPayloads : undefined,
         });
         onNotify(
           'success',
@@ -547,19 +753,31 @@ export function ConnectionsView({
 
     setSavingBranch(true);
     try {
-      await apiClient.addSpliceBranch(apiConfig, branchModalSplice.id, {
+      const payload: CreateBranchPayload = {
         targetKind: branchTargetKind,
         targetSiteId: branchTargetKind === 'SITE' ? Number(branchSiteId) : undefined,
         targetCoreId: branchTargetKind === 'CABLE' ? Number(branchCoreId) : undefined,
         cableName: branchCableName.trim() || undefined,
         lossDb: branchLossDb.trim() === '' ? undefined : Number(branchLossDb),
         note: branchNote.trim() || undefined,
-      });
-      onNotify('success', 'Percabangan kabel (Branching) berhasil ditambahkan ke Connection.');
+      };
+      if (editingBranch) {
+        await apiClient.updateSpliceBranch(
+          apiConfig,
+          branchModalSplice.id,
+          editingBranch.id,
+          payload,
+        );
+        onNotify('success', 'Perubahan percabangan (Branching) berhasil disimpan.');
+      } else {
+        await apiClient.addSpliceBranch(apiConfig, branchModalSplice.id, payload);
+        onNotify('success', 'Percabangan kabel (Branching) berhasil ditambahkan ke Connection.');
+      }
       setBranchModalSpliceId(null);
+      setEditingBranch(null);
       await onRefresh();
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Gagal menambahkan branching.';
+      const msg = err instanceof Error ? err.message : 'Gagal menyimpan branching.';
       setBranchError(msg);
       onNotify('error', msg);
     } finally {
@@ -671,6 +889,8 @@ export function ConnectionsView({
     if (!search.trim()) return true;
     const q = search.toLowerCase();
     return (
+      (s.name ?? '').toLowerCase().includes(q) ||
+      `#${s.id}`.includes(q) ||
       s.closure.code.toLowerCase().includes(q) ||
       s.closure.name.toLowerCase().includes(q) ||
       s.coreA.cable.code.toLowerCase().includes(q) ||
@@ -776,7 +996,7 @@ export function ConnectionsView({
               type="search"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Cari kode kabel (KBL-001), kode closure (CL-001), atau catatan..."
+              placeholder="Cari nama connection, kode kabel (KBL-001), closure, atau catatan..."
               className="min-w-[240px] flex-1 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-sm focus:border-blue-500 focus:bg-white focus:outline-none"
             />
             <select
@@ -803,12 +1023,12 @@ export function ConnectionsView({
             <table className="w-full border-collapse text-left text-sm">
               <thead className="sticky top-0 z-10 bg-slate-50 text-xs font-semibold uppercase tracking-wider text-slate-600">
                 <tr className="border-b border-slate-200">
-                  <th className="px-4 py-3">Titik Sambung &amp; Catatan</th>
-                  <th className="px-4 py-3">Endpoint A (Kabel &amp; Core)</th>
-                  <th className="px-4 py-3">Endpoint B &amp; Branching</th>
-                  <th className="px-4 py-3">Tipe &amp; Tray</th>
-                  <th className="px-4 py-3">Loss (dB)</th>
-                  <th className="px-4 py-3 text-right">Aksi</th>
+                  <th scope="col" className="px-4 py-3">Nama Connection &amp; Catatan</th>
+                  <th scope="col" className="px-4 py-3">Endpoint A (Kabel &amp; Core)</th>
+                  <th scope="col" className="px-4 py-3">Endpoint B &amp; Branching</th>
+                  <th scope="col" className="px-4 py-3">Tipe &amp; Tray</th>
+                  <th scope="col" className="px-4 py-3">Loss (dB)</th>
+                  <th scope="col" className="px-4 py-3 text-right">Aksi</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -821,23 +1041,34 @@ export function ConnectionsView({
                 ) : (
                   filteredSplices.map((sp) => {
                     const branchCount = sp.branches?.length ?? 0;
+                    const displayName = sp.name?.trim() || `Connection #${sp.id}`;
                     return (
                       <tr key={sp.id} className="hover:bg-slate-50/70 align-top">
                         <td className="px-4 py-3">
-                          <div className="font-semibold text-slate-900">
-                            {sp.closure.name}
-                          </div>
-                          <div className="font-mono text-[11px] font-semibold text-amber-700">
-                            {sp.closure.code}
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="font-bold text-slate-900">{displayName}</span>
+                            <span className="rounded bg-slate-200/80 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-700">
+                              #{sp.id}
+                            </span>
                           </div>
                           {sp.note ? (
                             <div
-                              className="mt-1 max-w-[220px] truncate rounded bg-slate-100 px-2 py-0.5 text-[11px] text-slate-600"
+                              className="mt-1 max-w-[240px] rounded bg-slate-100 px-2 py-0.5 text-[11px] text-slate-600"
                               title={sp.note}
                             >
                               {sp.note}
                             </div>
-                          ) : null}
+                          ) : (
+                            <div className="mt-0.5 text-[11px] italic text-slate-400">
+                              Tanpa catatan
+                            </div>
+                          )}
+                          <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11px]">
+                            <span className="font-medium text-slate-700">{sp.closure.name}</span>
+                            <span className="font-mono font-semibold text-amber-700">
+                              ({sp.closure.code})
+                            </span>
+                          </div>
                         </td>
                         <td className="px-4 py-3">
                           <CoreEndpointCard core={sp.coreA} />
@@ -1022,7 +1253,7 @@ export function ConnectionsView({
             ? `Edit Connection #${editingSplice.id}`
             : 'Buat Sambungan Kabel (Connection / Splice)'
         }
-        subtitle="Isi catatan di atas, pilih titik sambung, lalu pilih Endpoint A (Kabel) dan Endpoint B (Kabel atau Site)."
+        subtitle="Isi nama dan catatan connection di atas, pilih titik sambung, lalu atur Endpoint A, Endpoint B, serta Branching."
         maxWidthClass="w-[min(95vw,52rem)]"
       >
         <form onSubmit={handleSaveSplice} className="space-y-4">
@@ -1035,20 +1266,40 @@ export function ConnectionsView({
             </div>
           ) : null}
 
-          {/* Catatan dipindahkan ke atas sesuai revisi */}
-          <div>
-            <label htmlFor="sp-note" className="block text-sm font-medium text-slate-700">
-              Catatan Connection
-            </label>
-            <input
-              id="sp-note"
-              type="text"
-              autoFocus
-              value={note}
-              onChange={(e) => setNote(e.target.value)}
-              placeholder="Contoh: Jalur trunk backbone utara / disambung tim lapangan A"
-              className="mt-1 w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm focus:border-blue-500 focus:outline-none"
-            />
+          {/* Nama Connection dan Catatan tepat di bawahnya */}
+          <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/60 p-3.5">
+            <div>
+              <label htmlFor="sp-name" className="block text-sm font-medium text-slate-700">
+                Nama Connection <span className="text-rose-600">*</span>
+              </label>
+              <input
+                id="sp-name"
+                type="text"
+                required
+                autoFocus
+                value={connectionName}
+                onChange={(e) => {
+                  setConnectionName(e.target.value);
+                  setSpliceError(null);
+                }}
+                placeholder="Contoh: Jalur POP Soehat - ODP Perumahan Griya"
+                className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm focus:border-blue-500 focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="sp-note" className="block text-sm font-medium text-slate-700">
+                Catatan Connection
+              </label>
+              <input
+                id="sp-note"
+                type="text"
+                value={note}
+                onChange={(e) => setNote(e.target.value)}
+                placeholder="Contoh: Jalur trunk backbone utara / disambung tim lapangan A"
+                className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm focus:border-blue-500 focus:outline-none"
+              />
+            </div>
           </div>
 
           <div>
@@ -1068,7 +1319,15 @@ export function ConnectionsView({
                   const alt = sites.find((s) => String(s.id) !== val);
                   setTargetSiteBId(alt ? String(alt.id) : '');
                 }
-                setDraftBranches([]);
+                const removedIds = modalBranches
+                  .map((b) => b.existingBranchId)
+                  .filter((x): x is number => x !== undefined);
+                if (removedIds.length > 0) {
+                  setRemovedBranchIds((r) => [...new Set([...r, ...removedIds])]);
+                }
+                setModalBranches([]);
+                setEditingModalBranchKey(null);
+                setShowDraftBranchForm(false);
                 setSpliceError(null);
               }}
               className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm focus:border-blue-500 focus:outline-none"
@@ -1142,17 +1401,22 @@ export function ConnectionsView({
                   >
                     <option value="">-- Pilih Core A --</option>
                     {coresA.map((core) => {
-                      const isOwnedByEditing =
-                        editingSplice !== null &&
-                        (editingSplice.coreA.id === core.id ||
-                          editingSplice.coreB?.id === core.id);
+                      const isOwnedByEditing = isCoreOwnedByEditingSplice(core.id);
+                      const usedInModalBranches = modalBranches.some(
+                        (b) => String(b.targetCoreId ?? '') === String(core.id),
+                      );
                       const disabled =
                         core.status === 'DAMAGED' ||
-                        (core.spliceId !== null && !isOwnedByEditing);
+                        (core.spliceId !== null && !isOwnedByEditing) ||
+                        usedInModalBranches;
                       return (
                         <option key={core.id} value={core.id} disabled={disabled}>
                           T{core.tubeNumber} / Core {core.coreNumber} ({getFiberColorMeta(core.color).labelId}) — {core.status}
-                          {core.spliceId !== null && !isOwnedByEditing ? ' [Sudah Disambung]' : ''}
+                          {core.spliceId !== null && !isOwnedByEditing
+                            ? ' [Sudah Disambung]'
+                            : usedInModalBranches
+                              ? ' [Dipakai Cabang]'
+                              : ''}
                         </option>
                       );
                     })}
@@ -1245,18 +1509,23 @@ export function ConnectionsView({
                       >
                         <option value="">-- Pilih Core B --</option>
                         {coresB.map((core) => {
-                          const isOwnedByEditing =
-                            editingSplice !== null &&
-                            (editingSplice.coreA.id === core.id ||
-                              editingSplice.coreB?.id === core.id);
+                          const isOwnedByEditing = isCoreOwnedByEditingSplice(core.id);
+                          const usedInModalBranches = modalBranches.some(
+                            (b) => String(b.targetCoreId ?? '') === String(core.id),
+                          );
                           const disabled =
                             core.status === 'DAMAGED' ||
                             (core.spliceId !== null && !isOwnedByEditing) ||
-                            String(core.id) === coreAId;
+                            String(core.id) === coreAId ||
+                            usedInModalBranches;
                           return (
                             <option key={core.id} value={core.id} disabled={disabled}>
                               T{core.tubeNumber} / Core {core.coreNumber} ({getFiberColorMeta(core.color).labelId}) — {core.status}
-                              {core.spliceId !== null && !isOwnedByEditing ? ' [Sudah Disambung]' : ''}
+                              {core.spliceId !== null && !isOwnedByEditing
+                                ? ' [Sudah Disambung]'
+                                : usedInModalBranches
+                                  ? ' [Dipakai Cabang]'
+                                  : ''}
                             </option>
                           );
                         })}
@@ -1335,225 +1604,286 @@ export function ConnectionsView({
             </div>
           </div>
 
-          {/* Percabangan Awal Opsional saat Create */}
-          {!editingSplice ? (
-            <div className="rounded-xl border border-violet-200 bg-violet-50/40 p-3.5 space-y-2.5">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <div className="text-xs font-bold uppercase tracking-wider text-violet-900">
-                    3. Percabangan Kabel / Branching (Opsional)
-                  </div>
-                  <p className="text-[11px] text-violet-800/80">
-                    Tambahkan tujuan cabang dari titik sambung ini jika ada kabel baru yang bercabang ke Site lain.
-                  </p>
+          {/* Percabangan Kabel / Branching (Create & Edit Connection) */}
+          <div className="rounded-xl border border-violet-200 bg-violet-50/40 p-3.5 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <div className="text-xs font-bold uppercase tracking-wider text-violet-900">
+                  3. Percabangan Kabel / Branching ({modalBranches.length})
                 </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (!showDraftBranchForm) {
-                      resetDraftBranchForm();
-                    }
-                    setShowDraftBranchForm((v) => !v);
-                  }}
-                  className="rounded-lg border border-violet-300 bg-white px-2.5 py-1 text-xs font-semibold text-violet-800 hover:bg-violet-100"
-                >
-                  {showDraftBranchForm ? 'Tutup Form Cabang' : '+ Tambah Cabang'}
-                </button>
+                <p className="text-[11px] text-violet-800/80">
+                  Kelola tujuan cabang (tambah, edit, atau hapus) dari titik sambung ini.
+                </p>
               </div>
+              <button
+                type="button"
+                onClick={() => {
+                  if (showDraftBranchForm) {
+                    resetDraftBranchForm();
+                    setShowDraftBranchForm(false);
+                  } else {
+                    resetDraftBranchForm();
+                    setShowDraftBranchForm(true);
+                  }
+                }}
+                className="rounded-lg border border-violet-300 bg-white px-2.5 py-1 text-xs font-semibold text-violet-800 hover:bg-violet-100"
+              >
+                {showDraftBranchForm ? 'Tutup Form Cabang' : '+ Tambah Cabang'}
+              </button>
+            </div>
 
-              {draftBranches.length > 0 ? (
-                <ul className="space-y-1.5">
-                  {draftBranches.map((br, idx) => {
-                    const siteTarget =
-                      br.targetKind === 'SITE'
-                        ? sites.find((s) => s.id === br.targetSiteId)
-                        : null;
-                    const coreTarget =
-                      br.targetKind === 'CABLE'
-                        ? (closureCoresData?.cables ?? [])
-                            .flatMap((c) =>
-                              c.tubes.flatMap((t) =>
-                                t.cores.map((co) => ({
-                                  id: co.id,
-                                  label: `${c.cable.code} T${t.tubeNumber}/C${co.coreNumber}`,
-                                })),
-                              ),
-                            )
-                            .find((x) => x.id === br.targetCoreId)
-                        : null;
-                    return (
-                      <li
-                        key={`${br.targetKind}-${br.targetSiteId ?? br.targetCoreId}-${idx}`}
-                        className="flex items-center justify-between gap-2 rounded-lg border border-violet-200 bg-white px-3 py-1.5 text-xs"
-                      >
-                        <div>
-                          <span className="font-semibold text-violet-900">
-                            {br.targetKind === 'SITE'
-                              ? `Site: ${siteTarget?.name ?? `#${br.targetSiteId}`}`
-                              : `Kabel: ${coreTarget?.label ?? `Core #${br.targetCoreId}`}`}
-                          </span>
+            {modalBranches.length > 0 ? (
+              <ul className="space-y-1.5">
+                {modalBranches.map((br) => {
+                  const siteTarget =
+                    br.targetKind === 'SITE'
+                      ? sites.find((s) => s.id === br.targetSiteId)
+                      : null;
+                  const coreTarget =
+                    br.targetKind === 'CABLE'
+                      ? (closureCoresData?.cables ?? [])
+                          .flatMap((c) =>
+                            c.tubes.flatMap((t) =>
+                              t.cores.map((co) => ({
+                                id: co.id,
+                                label: `${c.cable.code} T${t.tubeNumber}/C${co.coreNumber}`,
+                              })),
+                            ),
+                          )
+                          .find((x) => x.id === br.targetCoreId)
+                      : null;
+                  const targetLabel =
+                    br.targetKind === 'SITE'
+                      ? `Site: ${siteTarget?.name ?? `#${br.targetSiteId}`}`
+                      : `Kabel: ${coreTarget?.label ?? `Core #${br.targetCoreId}`}`;
+                  const isBeingEdited = editingModalBranchKey === br.localKey;
+                  return (
+                    <li
+                      key={br.localKey}
+                      className={`flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2 text-xs ${
+                        isBeingEdited
+                          ? 'border-violet-500 bg-violet-50/70'
+                          : 'border-violet-200 bg-white'
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="font-semibold text-violet-900">{targetLabel}</span>
                           {br.cableName ? (
-                            <span className="ml-2 font-mono text-[11px] text-slate-600">
+                            <span className="font-mono text-[11px] text-slate-600">
                               [{br.cableName}]
                             </span>
                           ) : null}
-                          {br.note ? (
-                            <span className="ml-2 text-[11px] text-slate-500">— {br.note}</span>
+                          {br.lossDb != null ? (
+                            <span className="font-mono text-[11px] text-slate-500">
+                              ({br.lossDb} dB)
+                            </span>
                           ) : null}
                         </div>
+                        {br.note ? (
+                          <div className="mt-0.5 text-[11px] text-slate-600">
+                            Catatan: {br.note}
+                          </div>
+                        ) : null}
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
                         <button
                           type="button"
-                          onClick={() =>
-                            setDraftBranches((prev) => prev.filter((_, i) => i !== idx))
-                          }
-                          className="text-rose-600 hover:underline font-medium"
+                          aria-label={`Edit cabang ${targetLabel}`}
+                          onClick={() => handleStartEditModalBranch(br)}
+                          className="rounded-md border border-violet-200 bg-violet-50 px-2 py-1 text-[11px] font-semibold text-violet-800 hover:bg-violet-100"
+                        >
+                          Edit
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={`Hapus cabang ${targetLabel}`}
+                          onClick={() => handleRemoveModalBranch(br)}
+                          className="rounded-md border border-rose-200 bg-rose-50 px-2 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-100"
                         >
                           Hapus
                         </button>
-                      </li>
-                    );
-                  })}
-                </ul>
-              ) : null}
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            ) : (
+              <div className="rounded-lg border border-dashed border-violet-200 bg-white/70 px-3 py-2.5 text-center text-[11px] text-slate-500">
+                Belum ada cabang pada connection ini.
+              </div>
+            )}
 
-              {showDraftBranchForm ? (
-                <div className="rounded-xl border border-violet-200 bg-white p-3 space-y-3">
+            {showDraftBranchForm ? (
+              <div className="rounded-xl border border-violet-200 bg-white p-3 space-y-3">
+                <div className="text-xs font-bold text-violet-900">
+                  {editingModalBranchKey ? 'Edit Percabangan' : 'Tambah Percabangan Baru'}
+                </div>
+                <div>
+                  <label htmlFor="dbr-note" className="block text-xs font-medium text-slate-700">
+                    Catatan Branching
+                  </label>
+                  <input
+                    id="dbr-note"
+                    type="text"
+                    value={draftBrNote}
+                    onChange={(e) => setDraftBrNote(e.target.value)}
+                    placeholder="Cabang distribusi ke cluster barat"
+                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-1.5 text-xs"
+                  />
+                </div>
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                   <div>
-                    <label htmlFor="dbr-note" className="block text-xs font-medium text-slate-700">
-                      Catatan Branching
+                    <label htmlFor="dbr-kind" className="block text-xs font-medium text-slate-700">
+                      Tipe Tujuan
                     </label>
-                    <input
-                      id="dbr-note"
-                      type="text"
-                      value={draftBrNote}
-                      onChange={(e) => setDraftBrNote(e.target.value)}
-                      placeholder="Cabang distribusi ke cluster barat"
-                      className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-1.5 text-xs"
-                    />
+                    <select
+                      id="dbr-kind"
+                      value={draftBrKind}
+                      onChange={(e) => {
+                        const nextKind = e.target.value as EndpointKind;
+                        setDraftBrKind(nextKind);
+                        if (nextKind === 'SITE' && !draftBrSiteId && siteEndpointOptions[0]) {
+                          setDraftBrSiteId(String(siteEndpointOptions[0].id));
+                        }
+                        if (
+                          nextKind === 'CABLE' &&
+                          !draftBrCableId &&
+                          cableOptionsAtClosure[0]?.cable.id
+                        ) {
+                          setDraftBrCableId(String(cableOptionsAtClosure[0].cable.id));
+                        }
+                      }}
+                      className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                    >
+                      <option value="SITE">Langsung ke Site</option>
+                      <option value="CABLE">Kabel &amp; Core</option>
+                    </select>
                   </div>
-                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                  {draftBrKind === 'SITE' ? (
                     <div>
-                      <label htmlFor="dbr-kind" className="block text-xs font-medium text-slate-700">
-                        Tipe Tujuan
+                      <label htmlFor="dbr-site" className="block text-xs font-medium text-slate-700">
+                        Site Tujuan
                       </label>
                       <select
-                        id="dbr-kind"
-                        value={draftBrKind}
-                        onChange={(e) => setDraftBrKind(e.target.value as EndpointKind)}
+                        id="dbr-site"
+                        value={draftBrSiteId}
+                        onChange={(e) => setDraftBrSiteId(e.target.value)}
                         className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
                       >
-                        <option value="SITE">Langsung ke Site</option>
-                        <option value="CABLE">Kabel &amp; Core</option>
+                        <option value="">-- Pilih Site --</option>
+                        {siteEndpointOptions.map((s) => (
+                          <option key={s.id} value={s.id}>
+                            {s.name} ({s.type})
+                          </option>
+                        ))}
                       </select>
                     </div>
-                    {draftBrKind === 'SITE' ? (
-                      <div>
-                        <label htmlFor="dbr-site" className="block text-xs font-medium text-slate-700">
-                          Site Tujuan
-                        </label>
+                  ) : (
+                    <div>
+                      <label htmlFor="dbr-cable" className="block text-xs font-medium text-slate-700">
+                        Kabel &amp; Core Tujuan
+                      </label>
+                      <div className="mt-1 grid grid-cols-2 gap-1.5">
                         <select
-                          id="dbr-site"
-                          value={draftBrSiteId}
-                          onChange={(e) => setDraftBrSiteId(e.target.value)}
-                          className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                          id="dbr-cable"
+                          value={draftBrCableId}
+                          onChange={(e) => {
+                            setDraftBrCableId(e.target.value);
+                            setDraftBrCoreId('');
+                          }}
+                          className="rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs"
                         >
-                          <option value="">-- Pilih Site --</option>
-                          {siteEndpointOptions.map((s) => (
-                            <option key={s.id} value={s.id}>
-                              {s.name} ({s.type})
+                          <option value="">-- Kabel --</option>
+                          {cableOptionsAtClosure.map((entry) => (
+                            <option key={`${entry.cable.id}-${entry.endLabel}`} value={entry.cable.id}>
+                              {entry.cable.code}
                             </option>
                           ))}
                         </select>
-                      </div>
-                    ) : (
-                      <div>
-                        <label htmlFor="dbr-cable" className="block text-xs font-medium text-slate-700">
-                          Kabel &amp; Core Tujuan
-                        </label>
-                        <div className="mt-1 grid grid-cols-2 gap-1.5">
-                          <select
-                            id="dbr-cable"
-                            value={draftBrCableId}
-                            onChange={(e) => {
-                              setDraftBrCableId(e.target.value);
-                              setDraftBrCoreId('');
-                            }}
-                            className="rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs"
-                          >
-                            <option value="">-- Kabel --</option>
-                            {cableOptionsAtClosure.map((entry) => (
-                              <option key={`${entry.cable.id}-${entry.endLabel}`} value={entry.cable.id}>
-                                {entry.cable.code}
+                        <select
+                          aria-label="Core cabang"
+                          value={draftBrCoreId}
+                          onChange={(e) => setDraftBrCoreId(e.target.value)}
+                          className="rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs"
+                        >
+                          <option value="">-- Core --</option>
+                          {draftBranchCores.map((core) => {
+                            const isOwnedByEditing = isCoreOwnedByEditingSplice(core.id);
+                            const usedInOtherBranch = modalBranches.some(
+                              (b) =>
+                                b.localKey !== editingModalBranchKey &&
+                                String(b.targetCoreId ?? '') === String(core.id),
+                            );
+                            const disabled =
+                              core.status === 'DAMAGED' ||
+                              (core.spliceId !== null && !isOwnedByEditing) ||
+                              String(core.id) === coreAId ||
+                              (endpointBKind === 'CABLE' && String(core.id) === coreBId) ||
+                              usedInOtherBranch;
+                            return (
+                              <option key={core.id} value={core.id} disabled={disabled}>
+                                T{core.tubeNumber}/C{core.coreNumber} ({core.status})
                               </option>
-                            ))}
-                          </select>
-                          <select
-                            aria-label="Core cabang"
-                            value={draftBrCoreId}
-                            onChange={(e) => setDraftBrCoreId(e.target.value)}
-                            className="rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs"
-                          >
-                            <option value="">-- Core --</option>
-                            {draftBranchCores.map((core) => {
-                              const disabled =
-                                core.status === 'DAMAGED' ||
-                                core.spliceId !== null ||
-                                String(core.id) === coreAId ||
-                                String(core.id) === coreBId;
-                              return (
-                                <option key={core.id} value={core.id} disabled={disabled}>
-                                  T{core.tubeNumber}/C{core.coreNumber} ({core.status})
-                                </option>
-                              );
-                            })}
-                          </select>
-                        </div>
+                            );
+                          })}
+                        </select>
                       </div>
-                    )}
-                  </div>
-                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                    <div>
-                      <label htmlFor="dbr-cname" className="block text-xs font-medium text-slate-700">
-                        Kode / Label Kabel Cabang (Opsional)
-                      </label>
-                      <input
-                        id="dbr-cname"
-                        type="text"
-                        value={draftBrCableName}
-                        onChange={(e) => setDraftBrCableName(e.target.value)}
-                        placeholder="KBL-BR-01"
-                        className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 font-mono text-xs"
-                      />
                     </div>
-                    <div>
-                      <label htmlFor="dbr-loss" className="block text-xs font-medium text-slate-700">
-                        Loss (dB)
-                      </label>
-                      <input
-                        id="dbr-loss"
-                        type="number"
-                        step="0.01"
-                        min={0}
-                        value={draftBrLossDb}
-                        onChange={(e) => setDraftBrLossDb(e.target.value)}
-                        placeholder="0.10"
-                        className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 font-mono text-xs"
-                      />
-                    </div>
+                  )}
+                </div>
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                  <div>
+                    <label htmlFor="dbr-cname" className="block text-xs font-medium text-slate-700">
+                      Kode / Label Kabel Cabang (Opsional)
+                    </label>
+                    <input
+                      id="dbr-cname"
+                      type="text"
+                      value={draftBrCableName}
+                      onChange={(e) => setDraftBrCableName(e.target.value)}
+                      placeholder="KBL-BR-01"
+                      className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 font-mono text-xs"
+                    />
                   </div>
-                  <div className="flex justify-end">
-                    <button
-                      type="button"
-                      onClick={handleAddDraftBranch}
-                      className="rounded-lg bg-violet-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-violet-800"
-                    >
-                      Masukkan ke Daftar Cabang
-                    </button>
+                  <div>
+                    <label htmlFor="dbr-loss" className="block text-xs font-medium text-slate-700">
+                      Loss (dB)
+                    </label>
+                    <input
+                      id="dbr-loss"
+                      type="number"
+                      step="0.01"
+                      min={0}
+                      value={draftBrLossDb}
+                      onChange={(e) => setDraftBrLossDb(e.target.value)}
+                      placeholder="0.10"
+                      className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 font-mono text-xs"
+                    />
                   </div>
                 </div>
-              ) : null}
-            </div>
-          ) : null}
+                <div className="flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      resetDraftBranchForm();
+                      setShowDraftBranchForm(false);
+                    }}
+                    className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                  >
+                    Batal
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleAddOrUpdateModalBranch}
+                    className="rounded-lg bg-violet-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-violet-800"
+                  >
+                    {editingModalBranchKey ? 'Simpan Perubahan Cabang' : 'Masukkan ke Daftar Cabang'}
+                  </button>
+                </div>
+              </div>
+            ) : null}
+          </div>
 
           <div className="flex justify-end gap-2 pt-2">
             <button
@@ -1587,25 +1917,35 @@ export function ConnectionsView({
         onClose={() => setDetailSpliceId(null)}
         title={
           detailSplice
-            ? `Detail Connection #${detailSplice.id} — ${detailSplice.closure.name}`
+            ? `Detail Connection #${detailSplice.id} — ${detailSplice.name?.trim() || detailSplice.closure.name}`
             : 'Detail Connection'
         }
         subtitle={
           detailSplice
-            ? `${detailSplice.closure.code} · ${detailSplice.spliceType} · Tray ${detailSplice.trayNo ?? '-'}`
+            ? `${detailSplice.closure.name} (${detailSplice.closure.code}) · ${detailSplice.spliceType} · Tray ${detailSplice.trayNo ?? '-'}`
             : undefined
         }
         maxWidthClass="w-[min(95vw,52rem)]"
       >
         {detailSplice ? (
           <div className="space-y-4">
-            {/* Catatan di bagian paling atas detail */}
-            <div className="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5">
-              <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                Catatan Connection
+            {/* Nama Connection dan Catatan tepat di bawahnya */}
+            <div className="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-3 space-y-2">
+              <div>
+                <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                  Nama Connection
+                </div>
+                <div className="mt-0.5 text-base font-bold text-slate-900">
+                  {detailSplice.name?.trim() || `Connection #${detailSplice.id}`}
+                </div>
               </div>
-              <div className="mt-1 text-sm text-slate-900">
-                {detailSplice.note?.trim() ? detailSplice.note : 'Tidak ada catatan.'}
+              <div className="border-t border-slate-200/80 pt-2">
+                <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                  Catatan Connection
+                </div>
+                <div className="mt-0.5 text-sm text-slate-800">
+                  {detailSplice.note?.trim() ? detailSplice.note : 'Tidak ada catatan.'}
+                </div>
               </div>
             </div>
 
@@ -1730,16 +2070,27 @@ export function ConnectionsView({
                         </div>
 
                         {canEdit ? (
-                          <button
-                            type="button"
-                            disabled={removingBranchId === br.id}
-                            onClick={() =>
-                              handleRemoveBranch(detailSplice.id, br.id, labelText)
-                            }
-                            className="rounded-lg border border-rose-200 px-2.5 py-1 text-xs font-medium text-rose-700 hover:bg-rose-50 disabled:opacity-50"
-                          >
-                            {removingBranchId === br.id ? 'Menghapus...' : 'Hapus'}
-                          </button>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              aria-label={`Edit branching ke ${labelText}`}
+                              onClick={() => openEditBranchModal(detailSplice, br)}
+                              className="rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1 text-xs font-medium text-blue-700 hover:bg-blue-100"
+                            >
+                              Edit
+                            </button>
+                            <button
+                              type="button"
+                              aria-label={`Hapus branching ke ${labelText}`}
+                              disabled={removingBranchId === br.id}
+                              onClick={() =>
+                                handleRemoveBranch(detailSplice.id, br.id, labelText)
+                              }
+                              className="rounded-lg border border-rose-200 px-2.5 py-1 text-xs font-medium text-rose-700 hover:bg-rose-50 disabled:opacity-50"
+                            >
+                              {removingBranchId === br.id ? 'Menghapus...' : 'Hapus'}
+                            </button>
+                          </div>
                         ) : null}
                       </li>
                     );
@@ -1783,14 +2134,17 @@ export function ConnectionsView({
         ) : null}
       </ModalDialog>
 
-      {/* Modal Tambah Branching langsung dari Connection */}
+      {/* Modal Tambah / Edit Branching langsung dari Detail Connection */}
       <ModalDialog
         open={Boolean(branchModalSplice)}
-        onClose={() => setBranchModalSpliceId(null)}
+        onClose={() => {
+          setBranchModalSpliceId(null);
+          setEditingBranch(null);
+        }}
         title={
           branchModalSplice
-            ? `Tambah Branching — Connection #${branchModalSplice.id}`
-            : 'Tambah Branching'
+            ? `${editingBranch ? 'Edit' : 'Tambah'} Branching — ${branchModalSplice.name?.trim() || `Connection #${branchModalSplice.id}`}`
+            : 'Branching'
         }
         subtitle={
           branchModalSplice
@@ -1834,6 +2188,9 @@ export function ConnectionsView({
                 type="button"
                 onClick={() => {
                   setBranchTargetKind('SITE');
+                  if (!branchSiteId && branchSiteOptions[0]) {
+                    setBranchSiteId(String(branchSiteOptions[0].id));
+                  }
                   setBranchError(null);
                 }}
                 className={`rounded-lg px-3 py-1.5 transition-colors ${
@@ -1848,6 +2205,9 @@ export function ConnectionsView({
                 type="button"
                 onClick={() => {
                   setBranchTargetKind('CABLE');
+                  if (!branchCableId && branchCableOptions[0]?.cable.id) {
+                    setBranchCableId(String(branchCableOptions[0].cable.id));
+                  }
                   setBranchError(null);
                 }}
                 className={`rounded-lg px-3 py-1.5 transition-colors ${
@@ -1923,18 +2283,23 @@ export function ConnectionsView({
                 >
                   <option value="">-- Pilih Core --</option>
                   {branchCores.map((core) => {
+                    const isSelfBranchCore =
+                      editingBranch?.targetKind === 'CABLE' &&
+                      editingBranch.targetCore?.id === core.id;
                     const usedInParent =
                       branchModalSplice?.coreA.id === core.id ||
                       branchModalSplice?.coreB?.id === core.id ||
                       (branchModalSplice?.branches ?? []).some(
-                        (b) => b.targetCore?.id === core.id,
+                        (b) => b.id !== editingBranch?.id && b.targetCore?.id === core.id,
                       );
                     const disabled =
-                      core.status === 'DAMAGED' || core.spliceId !== null || usedInParent;
+                      core.status === 'DAMAGED' ||
+                      (core.spliceId !== null && !isSelfBranchCore) ||
+                      usedInParent;
                     return (
                       <option key={core.id} value={core.id} disabled={disabled}>
                         T{core.tubeNumber} / Core {core.coreNumber} ({getFiberColorMeta(core.color).labelId}) — {core.status}
-                        {core.spliceId !== null || usedInParent ? ' [Terpakai]' : ''}
+                        {(core.spliceId !== null && !isSelfBranchCore) || usedInParent ? ' [Terpakai]' : ''}
                       </option>
                     );
                   })}
@@ -1977,7 +2342,10 @@ export function ConnectionsView({
           <div className="flex justify-end gap-2 pt-2">
             <button
               type="button"
-              onClick={() => setBranchModalSpliceId(null)}
+              onClick={() => {
+                setBranchModalSpliceId(null);
+                setEditingBranch(null);
+              }}
               className="rounded-xl border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
             >
               Batal
@@ -1987,7 +2355,11 @@ export function ConnectionsView({
               disabled={savingBranch}
               className="rounded-xl bg-violet-700 px-4 py-2 text-sm font-semibold text-white hover:bg-violet-800 disabled:opacity-50"
             >
-              {savingBranch ? 'Menyimpan...' : 'Simpan Branching'}
+              {savingBranch
+                ? 'Menyimpan...'
+                : editingBranch
+                  ? 'Simpan Perubahan Branching'
+                  : 'Simpan Branching'}
             </button>
           </div>
         </form>
