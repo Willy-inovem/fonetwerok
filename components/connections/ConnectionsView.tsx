@@ -824,8 +824,16 @@ export function ConnectionsView({
   const handleSaveCircuit = async (e: React.FormEvent) => {
     e.preventDefault();
     setCircuitError(null);
-    if (!circName.trim() || !circSiteA || !circSiteB) {
+    const trimmedName = circName.trim();
+    if (!trimmedName || !circSiteA || !circSiteB) {
       const msg = 'Nama circuit, Site A, dan Site B wajib diisi.';
+      setCircuitError(msg);
+      onNotify('error', msg);
+      return;
+    }
+    const normalizedName = trimmedName.toLowerCase();
+    if (circuits.some((c) => c.name.trim().toLowerCase() === normalizedName)) {
+      const msg = `Nama circuit "${trimmedName}" sudah ada. Gunakan nama yang berbeda.`;
       setCircuitError(msg);
       onNotify('error', msg);
       return;
@@ -839,13 +847,13 @@ export function ConnectionsView({
     setSavingCircuit(true);
     try {
       await apiClient.createCircuit(apiConfig, {
-        name: circName.trim(),
+        name: trimmedName,
         siteAId: Number(circSiteA),
         siteBId: Number(circSiteB),
         clientId: circClientId ? Number(circClientId) : undefined,
         note: circNote.trim() || undefined,
       });
-      onNotify('success', `Circuit "${circName.trim()}" berhasil ditambahkan.`);
+      onNotify('success', `Circuit "${trimmedName}" berhasil ditambahkan.`);
       setCircuitModalOpen(false);
       await onRefresh();
     } catch (err) {

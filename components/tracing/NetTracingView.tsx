@@ -972,6 +972,23 @@ export function NetTracingView({
                       ))
                     )}
                   </ul>
+                  {impactResult.clients && impactResult.clients.some((c) => c.viaCircuit) ? (
+                    <div className="mt-3 border-t border-slate-100 pt-2.5 text-xs">
+                      <div className="font-semibold text-orange-900">
+                        Client via Circuit Terdampak
+                      </div>
+                      <ul className="mt-1 space-y-1 text-slate-700">
+                        {impactResult.clients
+                          .filter((c) => c.viaCircuit)
+                          .map((c) => (
+                            <li key={`vc-${c.id}`}>
+                              <strong>{c.name}</strong>{' '}
+                              <span className="text-slate-500">({c.siteName})</span>
+                            </li>
+                          ))}
+                      </ul>
+                    </div>
+                  ) : null}
                 </div>
 
                 <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
@@ -1044,15 +1061,38 @@ export function NetTracingView({
                         }));
                     const fallbackClients =
                       p.matchedClients ??
-                      impactResult.sites
-                        .filter((s) => pathSiteIds.has(s.id))
-                        .flatMap((s) =>
-                          s.clients.map((cl) => ({
-                            id: cl.id,
-                            name: cl.name,
-                            siteName: s.name,
-                          })),
-                        );
+                      (() => {
+                        const byId = new Map<
+                          number,
+                          { id: number; name: string; siteName: string; viaCircuit?: boolean }
+                        >();
+                        for (const s of impactResult.sites) {
+                          if (!pathSiteIds.has(s.id)) continue;
+                          for (const cl of s.clients) {
+                            byId.set(cl.id, {
+                              id: cl.id,
+                              name: cl.name,
+                              siteName: s.name,
+                              viaCircuit: false,
+                            });
+                          }
+                        }
+                        for (const mc of fallbackCircuits) {
+                          const fullCirc = impactResult.circuits.find((c) => c.id === mc.id);
+                          if (fullCirc?.client && !byId.has(fullCirc.client.id)) {
+                            const fullCl = impactResult.clients?.find(
+                              (x) => x.id === fullCirc.client!.id,
+                            );
+                            byId.set(fullCirc.client.id, {
+                              id: fullCirc.client.id,
+                              name: fullCirc.client.name,
+                              siteName: fullCl?.siteName ?? 'Circuit',
+                              viaCircuit: true,
+                            });
+                          }
+                        }
+                        return [...byId.values()];
+                      })();
 
                     return (
                       <PathCard
@@ -1084,7 +1124,11 @@ export function NetTracingView({
                                 <span className="rounded-lg border border-orange-200 bg-orange-50 px-2.5 py-1 text-orange-900">
                                   <strong>Client:</strong>{' '}
                                   {fallbackClients
-                                    .map((cl) => `${cl.name} @ ${cl.siteName}`)
+                                    .map((cl) =>
+                                      cl.viaCircuit
+                                        ? `${cl.name} @ ${cl.siteName} (via circuit)`
+                                        : `${cl.name} @ ${cl.siteName}`,
+                                    )
                                     .join(', ')}
                                 </span>
                               ) : null}

@@ -297,7 +297,7 @@ export interface TraceImpactPathDetail {
   summary: TracePathSummary;
   hops?: TraceHop[];
   matchedCircuits?: { id: number; name: string; clientName?: string | null }[];
-  matchedClients?: { id: number; name: string; siteName: string }[];
+  matchedClients?: { id: number; name: string; siteName: string; viaCircuit?: boolean }[];
 }
 
 export interface TraceImpactResponse {
@@ -316,6 +316,14 @@ export interface TraceImpactResponse {
     clients: { id: number; name: string; status: string }[];
     affectedCables?: string[];
     affectedCores?: string[];
+  }[];
+  clients?: {
+    id: number;
+    name: string;
+    status: string;
+    siteId: number;
+    siteName: string;
+    viaCircuit?: boolean;
   }[];
   circuits: {
     id: number;

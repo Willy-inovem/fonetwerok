@@ -1447,12 +1447,20 @@ export const demoStore = {
 
   createCircuit(payload: CreateCircuitPayload): Circuit {
     const db = loadDb();
+    const trimmedName = payload.name.trim();
+    if (!trimmedName) {
+      throw new Error('Nama circuit wajib diisi');
+    }
+    const normalizedName = trimmedName.toLowerCase();
+    if (db.circuits.some((c) => c.name.trim().toLowerCase() === normalizedName)) {
+      throw new Error(`Nama circuit "${trimmedName}" sudah digunakan. Gunakan nama yang berbeda.`);
+    }
     if (payload.siteAId === payload.siteBId) {
       throw new Error('Site A dan Site B tidak boleh sama');
     }
     const circuit: Circuit = {
       id: db.nextId.circuit++,
-      name: payload.name.trim(),
+      name: trimmedName,
       siteAId: payload.siteAId,
       siteBId: payload.siteBId,
       clientId: payload.clientId ?? null,
@@ -1836,38 +1844,50 @@ export const demoStore = {
     }
 
     const siteIds = [...siteCounts.keys()];
-    const clients = db.clients.filter((c) => siteIds.includes(c.siteId));
-
     const matchedCircuitIds = new Set<number>();
     const circuitPathIndices = new Map<number, number[]>();
     const circuitCables = new Map<number, Set<string>>();
     const circuitCores = new Map<number, Set<string>>();
 
-    const pathMatchedCircuits: { id: number; name: string; clientName?: string | null }[][] =
-      paths.map((p, pIdx) => {
-        const pSiteSet = new Set(pathSiteIdsList[pIdx]);
-        const matched: { id: number; name: string; clientName?: string | null }[] = [];
-        for (const c of db.circuits) {
-          if (pSiteSet.has(c.siteAId) && pSiteSet.has(c.siteBId)) {
-            matchedCircuitIds.add(c.id);
-            const cl = c.clientId ? db.clients.find((x) => x.id === c.clientId) : null;
-            matched.push({ id: c.id, name: c.name, clientName: cl?.name ?? null });
+    const pathMatchedCircuits: {
+      id: number;
+      name: string;
+      clientName?: string | null;
+      clientId?: number | null;
+    }[][] = paths.map((p, pIdx) => {
+      const pSiteSet = new Set(pathSiteIdsList[pIdx]);
+      const matched: {
+        id: number;
+        name: string;
+        clientName?: string | null;
+        clientId?: number | null;
+      }[] = [];
+      for (const c of db.circuits) {
+        if (pSiteSet.has(c.siteAId) && pSiteSet.has(c.siteBId)) {
+          matchedCircuitIds.add(c.id);
+          const cl = c.clientId ? db.clients.find((x) => x.id === c.clientId) : null;
+          matched.push({
+            id: c.id,
+            name: c.name,
+            clientName: cl?.name ?? null,
+            clientId: cl?.id ?? null,
+          });
 
-            const idxList = circuitPathIndices.get(c.id) ?? [];
-            idxList.push(pIdx + 1);
-            circuitPathIndices.set(c.id, idxList);
+          const idxList = circuitPathIndices.get(c.id) ?? [];
+          idxList.push(pIdx + 1);
+          circuitPathIndices.set(c.id, idxList);
 
-            const cabSet = circuitCables.get(c.id) ?? new Set<string>();
-            for (const cCode of p.summary.cables) cabSet.add(cCode);
-            circuitCables.set(c.id, cabSet);
+          const cabSet = circuitCables.get(c.id) ?? new Set<string>();
+          for (const cCode of p.summary.cables) cabSet.add(cCode);
+          circuitCables.set(c.id, cabSet);
 
-            const coreSet = circuitCores.get(c.id) ?? new Set<string>();
-            for (const h of p.hops) coreSet.add(formatCoreTag(h));
-            circuitCores.set(c.id, coreSet);
-          }
+          const coreSet = circuitCores.get(c.id) ?? new Set<string>();
+          for (const h of p.hops) coreSet.add(formatCoreTag(h));
+          circuitCores.set(c.id, coreSet);
         }
-        return matched;
-      });
+      }
+      return matched;
+    });
 
     // Jika target adalah SITE operasional (non-CLOSURE), circuit yang berakhir langsung di site tersebut ikut terdampak
     if (type === 'SITE') {
@@ -1900,6 +1920,23 @@ export const demoStore = {
         affectedCores: [...(circuitCores.get(c.id) ?? [])],
       }));
 
+    const siteClientIds = new Set(
+      db.clients.filter((c) => siteIds.includes(c.siteId)).map((c) => c.id),
+    );
+    const circuitClientIds = new Set(
+      circuits.map((c) => c.client?.id).filter((cid): cid is number => cid != null),
+    );
+    const affectedClients = db.clients
+      .filter((c) => siteClientIds.has(c.id) || circuitClientIds.has(c.id))
+      .map((c) => ({
+        id: c.id,
+        name: c.name,
+        status: c.status,
+        siteId: c.siteId,
+        siteName: siteById.get(c.siteId)?.name ?? `Site #${c.siteId}`,
+        viaCircuit: !siteClientIds.has(c.id),
+      }));
+
     const sites = db.sites
       .filter((s) => siteIds.includes(s.id))
       .map((s) => ({
@@ -1907,7 +1944,7 @@ export const demoStore = {
         name: s.name,
         type: s.type,
         pathCount: siteCounts.get(s.id) ?? 0,
-        clients: clients
+        clients: affectedClients
           .filter((c) => c.siteId === s.id)
           .map(({ id: cid, name, status }) => ({ id: cid, name, status })),
         affectedCables: [...(siteCablesMap.get(s.id) ?? [])],
@@ -1916,19 +1953,29 @@ export const demoStore = {
 
     const detailedPaths: TraceImpactPathDetail[] = paths.map((p, pIdx) => {
       const pSiteSet = new Set(pathSiteIdsList[pIdx]);
-      const matchedClients = clients
-        .filter((cl) => pSiteSet.has(cl.siteId))
+      const pCircuitClientIds = new Set(
+        pathMatchedCircuits[pIdx]
+          .map((mc) => mc.clientId)
+          .filter((cid): cid is number => cid != null),
+      );
+      const matchedClients = affectedClients
+        .filter((cl) => pSiteSet.has(cl.siteId) || pCircuitClientIds.has(cl.id))
         .map((cl) => ({
           id: cl.id,
           name: cl.name,
-          siteName: siteById.get(cl.siteId)?.name ?? `Site #${cl.siteId}`,
+          siteName: cl.siteName,
+          viaCircuit: !pSiteSet.has(cl.siteId),
         }));
       return {
         start: p.start,
         end: p.end,
         summary: p.summary,
         hops: p.hops,
-        matchedCircuits: pathMatchedCircuits[pIdx],
+        matchedCircuits: pathMatchedCircuits[pIdx].map(({ id: cid, name, clientName }) => ({
+          id: cid,
+          name,
+          clientName,
+        })),
         matchedClients,
       };
     });
@@ -1938,10 +1985,11 @@ export const demoStore = {
       summary: {
         affectedPaths: paths.length,
         affectedSites: sites.length,
-        affectedClients: clients.length,
+        affectedClients: affectedClients.length,
         affectedCircuits: circuits.length,
       },
       sites,
+      clients: affectedClients,
       circuits,
       paths: detailedPaths,
     };
@@ -1967,10 +2015,19 @@ function buildLocalGraph(db: DemoDb) {
   const coreById = new Map<number, CoreRef>();
   const coresByCable = new Map<number, CoreRef[]>();
   const endsBySite = new Map<number, { cableId: number; label: EndLabel }[]>();
-  const spliceByClosureCore = new Map<string, RawSplice>();
+  const splicesByClosureCore = new Map<string, RawSplice[]>();
   const splicesByCore = new Map<number, RawSplice[]>();
   const splicesByClosure = new Map<number, RawSplice[]>();
   const splicesByTargetSite = new Map<number, { splice: RawSplice; branch: RawBranch | null }[]>();
+
+  const addClosureCoreSplice = (closureId: number, coreId: number, sp: RawSplice) => {
+    const key = `${closureId}:${coreId}`;
+    const list = splicesByClosureCore.get(key) ?? [];
+    if (!list.some((x) => x.id === sp.id)) {
+      list.push(sp);
+      splicesByClosureCore.set(key, list);
+    }
+  };
 
   for (const cable of db.cables) {
     for (const e of cable.ends) {
@@ -2000,13 +2057,13 @@ function buildLocalGraph(db: DemoDb) {
   }
 
   for (const s of db.splices) {
-    spliceByClosureCore.set(`${s.closureId}:${s.coreAId}`, s);
+    addClosureCoreSplice(s.closureId, s.coreAId, s);
     if (s.coreBId != null) {
-      spliceByClosureCore.set(`${s.closureId}:${s.coreBId}`, s);
+      addClosureCoreSplice(s.closureId, s.coreBId, s);
     }
     for (const br of s.branches ?? []) {
       if (br.targetCoreId != null) {
-        spliceByClosureCore.set(`${s.closureId}:${br.targetCoreId}`, s);
+        addClosureCoreSplice(s.closureId, br.targetCoreId, s);
       }
       if (br.targetKind === 'SITE' && br.targetSiteId != null) {
         const list = splicesByTargetSite.get(br.targetSiteId) ?? [];
@@ -2074,8 +2131,20 @@ function buildLocalGraph(db: DemoDb) {
   });
 
   type SpliceOutgoing =
-    | { kind: 'SITE'; siteId: number; viaSplice: TraceSpliceInfo; isPrimary: boolean }
-    | { kind: 'CORE'; coreId: number; viaSplice: TraceSpliceInfo; isPrimary: boolean };
+    | {
+        kind: 'SITE';
+        siteId: number;
+        viaSplice: TraceSpliceInfo;
+        isPrimary: boolean;
+        isSiblingFallback?: boolean;
+      }
+    | {
+        kind: 'CORE';
+        coreId: number;
+        viaSplice: TraceSpliceInfo;
+        isPrimary: boolean;
+        isSiblingFallback?: boolean;
+      };
 
   const getSpliceOutgoing = (
     sp: RawSplice,
@@ -2100,43 +2169,42 @@ function buildLocalGraph(db: DemoDb) {
           Boolean(incomingBranch),
       });
     }
-    if (
-      !incomingBranch &&
-      (sp.endpointBKind === 'SITE' || sp.targetSiteBId != null) &&
-      sp.targetSiteBId != null
-    ) {
+    if ((sp.endpointBKind === 'SITE' || sp.targetSiteBId != null) && sp.targetSiteBId != null) {
       out.push({
         kind: 'SITE',
         siteId: sp.targetSiteBId,
-        viaSplice: makeSpliceInfo(sp, atLoc, null),
-        isPrimary: incomingCoreId === sp.coreAId,
+        viaSplice: makeSpliceInfo(sp, atLoc, incomingBranch ?? null),
+        isPrimary: incomingCoreId === sp.coreAId || Boolean(incomingBranch),
       });
     } else if (sp.coreBId != null && incomingCoreId !== sp.coreBId) {
       out.push({
         kind: 'CORE',
         coreId: sp.coreBId,
         viaSplice: makeSpliceInfo(sp, atLoc, incomingBranch ?? null),
-        isPrimary: incomingCoreId === sp.coreAId,
+        isPrimary: incomingCoreId === sp.coreAId || Boolean(incomingBranch),
       });
     }
-    // Cabang (branch) hanya keluar dari trunk utama (coreA / coreB), tidak bercabang lateral antar sesama cabang
-    if (!incomingBranch) {
-      for (const br of sp.branches ?? []) {
-        if (br.targetKind === 'SITE' && br.targetSiteId != null) {
-          out.push({
-            kind: 'SITE',
-            siteId: br.targetSiteId,
-            viaSplice: makeSpliceInfo(sp, atLoc, br),
-            isPrimary: false,
-          });
-        } else if (br.targetKind === 'CABLE' && br.targetCoreId != null && incomingCoreId !== br.targetCoreId) {
-          out.push({
-            kind: 'CORE',
-            coreId: br.targetCoreId,
-            viaSplice: makeSpliceInfo(sp, atLoc, br),
-            isPrimary: false,
-          });
-        }
+    for (const br of sp.branches ?? []) {
+      if (br.targetKind === 'SITE' && br.targetSiteId != null) {
+        out.push({
+          kind: 'SITE',
+          siteId: br.targetSiteId,
+          viaSplice: makeSpliceInfo(sp, atLoc, br),
+          isPrimary: false,
+          isSiblingFallback: Boolean(incomingBranch),
+        });
+      } else if (
+        br.targetKind === 'CABLE' &&
+        br.targetCoreId != null &&
+        incomingCoreId !== br.targetCoreId
+      ) {
+        out.push({
+          kind: 'CORE',
+          coreId: br.targetCoreId,
+          viaSplice: makeSpliceInfo(sp, atLoc, br),
+          isPrimary: false,
+          isSiblingFallback: Boolean(incomingBranch),
+        });
       }
     }
     return out;
@@ -2290,8 +2358,10 @@ function buildLocalGraph(db: DemoDb) {
       nextVisitedLocs.add(toKey);
       nextBeyondLocs.add(toKey);
 
-      const splice = spliceByClosureCore.get(`${to.id}:${coreId}`);
-      if (!splice) {
+      const candidateSplices = (splicesByClosureCore.get(`${to.id}:${coreId}`) ?? []).filter(
+        (sp) => !(viaSplice && sp.id === viaSplice.id && locKey(viaSplice.closure) === toKey),
+      );
+      if (candidateSplices.length === 0) {
         if (to.type === 'CLOSURE' || to.siteType === 'CLOSURE') {
           results.push({
             hops: nextHops,
@@ -2318,12 +2388,14 @@ function buildLocalGraph(db: DemoDb) {
         return;
       }
 
-      const allOutgoing = getSpliceOutgoing(splice, coreId, to);
-      const selectedOutgoing = opts.allowBranches
-        ? allOutgoing
-        : allOutgoing.filter((o) => o.isPrimary).slice(0, 1);
+      const rawOutgoing = candidateSplices.flatMap((sp) => getSpliceOutgoing(sp, coreId, to));
+      const directOutgoing = rawOutgoing.filter((o) => !o.isSiblingFallback);
+      const fallbackOutgoing = rawOutgoing.filter((o) => o.isSiblingFallback);
+      const selectedDirect = opts.allowBranches
+        ? directOutgoing
+        : directOutgoing.filter((o) => o.isPrimary).slice(0, 1);
 
-      if (selectedOutgoing.length === 0) {
+      if (selectedDirect.length === 0 && !(opts.allowBranches && fallbackOutgoing.length > 0)) {
         results.push({
           hops: nextHops,
           terminal: { type: 'SITE', location: to },
@@ -2335,10 +2407,10 @@ function buildLocalGraph(db: DemoDb) {
         return;
       }
 
-      for (const out of selectedOutgoing) {
+      const exploreOutgoing = (out: SpliceOutgoing) => {
         if (out.kind === 'SITE') {
           const siteLoc = getSite(out.siteId);
-          if (!siteLoc) continue;
+          if (!siteLoc) return;
           const siteLocKey = locKey(siteLoc);
           if (
             nextVisitedLocs.has(siteLocKey) &&
@@ -2356,7 +2428,7 @@ function buildLocalGraph(db: DemoDb) {
               beyondLocKeys: nextBeyondLocs,
               isCycle: true,
             });
-            continue;
+            return;
           }
           const siteBeyondLocs = new Set(nextBeyondLocs);
           siteBeyondLocs.add(siteLocKey);
@@ -2368,7 +2440,7 @@ function buildLocalGraph(db: DemoDb) {
             beyondLocKeys: siteBeyondLocs,
             isCycle: false,
           });
-          continue;
+          return;
         }
 
         const partner = coreById.get(out.coreId);
@@ -2382,7 +2454,7 @@ function buildLocalGraph(db: DemoDb) {
             beyondLocKeys: nextBeyondLocs,
             isCycle: false,
           });
-          continue;
+          return;
         }
         const atClosure = partnerCable.ends.find(
           (e) => e.siteId === to.id || e.closureId === to.id,
@@ -2400,7 +2472,7 @@ function buildLocalGraph(db: DemoDb) {
             beyondLocKeys: nextBeyondLocs,
             isCycle: false,
           });
-          continue;
+          return;
         }
 
         if (nextVisitedCores.has(partner.id) || nextVisitedCables.has(partnerCable.id)) {
@@ -2416,7 +2488,7 @@ function buildLocalGraph(db: DemoDb) {
             beyondLocKeys: nextBeyondLocs,
             isCycle: true,
           });
-          continue;
+          return;
         }
 
         dfs(
@@ -2432,6 +2504,55 @@ function buildLocalGraph(db: DemoDb) {
           nextBeyondLocs,
           step + 1,
         );
+      };
+
+      const beforeSpliceIdx = results.length;
+      for (const out of selectedDirect) {
+        exploreOutgoing(out);
+      }
+
+      if (opts.allowBranches && fallbackOutgoing.length > 0) {
+        const directSlice = results.slice(beforeSpliceIdx);
+        const directSatisfied =
+          opts.targetSiteId !== undefined
+            ? directSlice.some(
+                (r) =>
+                  !r.isCycle &&
+                  r.terminal.type === 'SITE' &&
+                  r.terminal.location?.id === opts.targetSiteId,
+              )
+            : directSlice.some((r) => !r.isCycle);
+        if (!directSatisfied) {
+          const beforeFallbackIdx = results.length;
+          for (const out of fallbackOutgoing) {
+            exploreOutgoing(out);
+          }
+          const fallbackSlice = results.slice(beforeFallbackIdx);
+          if (fallbackSlice.some((r) => !r.isCycle)) {
+            const cleanDirect = results
+              .slice(beforeSpliceIdx, beforeFallbackIdx)
+              .filter((r) => !r.isCycle);
+            results.splice(beforeSpliceIdx, beforeFallbackIdx - beforeSpliceIdx, ...cleanDirect);
+          }
+        }
+      }
+
+      const addedHere = results.slice(beforeSpliceIdx);
+      if (
+        addedHere.length > 0 &&
+        addedHere.every((r) => r.isCycle) &&
+        to.type === 'SITE' &&
+        to.siteType !== 'CLOSURE'
+      ) {
+        results.length = beforeSpliceIdx;
+        results.push({
+          hops: nextHops,
+          terminal: { type: 'SITE', location: to },
+          beyondCoreIds: nextBeyondCores,
+          beyondCableIds: nextBeyondCables,
+          beyondLocKeys: nextBeyondLocs,
+          isCycle: false,
+        });
       }
     };
 
@@ -2538,6 +2659,9 @@ function buildLocalGraph(db: DemoDb) {
     return out;
   };
 
+  const isOperationalEndpoint = (t: TraceTerminal) =>
+    t.type === 'SITE' && t.location?.type === 'SITE' && t.location?.siteType !== 'CLOSURE';
+
   const traceAllPathsThroughCore = (coreId: number): TracePath[] => {
     if (!coreById.has(coreId)) return [];
     const leftRaw = walkBranchesFromCore(coreId, 'A', { allowBranches: true });
@@ -2548,21 +2672,31 @@ function buildLocalGraph(db: DemoDb) {
     const leftList = leftNonCycle.length > 0 ? leftNonCycle : leftRaw;
     const rightList = rightNonCycle.length > 0 ? rightNonCycle : rightRaw;
 
-    const paths: TracePath[] = [];
-    for (const lw of leftList) {
-      for (const rw of rightList) {
-        if (
-          hasOverlap(lw.beyondCoreIds, rw.beyondCoreIds) ||
-          hasOverlap(lw.beyondCableIds, rw.beyondCableIds) ||
-          hasOverlap(lw.beyondLocKeys, rw.beyondLocKeys)
-        ) {
-          continue;
+    const combinePairs = (checkLocOverlap: boolean): TracePath[] => {
+      const out: TracePath[] = [];
+      for (const lw of leftList) {
+        for (const rw of rightList) {
+          if (
+            hasOverlap(lw.beyondCoreIds, rw.beyondCoreIds) ||
+            hasOverlap(lw.beyondCableIds, rw.beyondCableIds) ||
+            (checkLocOverlap && hasOverlap(lw.beyondLocKeys, rw.beyondLocKeys))
+          ) {
+            continue;
+          }
+          const hops = [...reverseHops(lw.hops), ...rw.hops.slice(1)];
+          out.push(buildPath(hops, lw.terminal, rw.terminal));
         }
-        const hops = [...reverseHops(lw.hops), ...rw.hops.slice(1)];
-        paths.push(buildPath(hops, lw.terminal, rw.terminal));
       }
+      return out;
+    };
+
+    let paths = combinePairs(true);
+    if (paths.length === 0) {
+      paths = combinePairs(false);
     }
-    return dedupePaths(paths);
+    const deduped = dedupePaths(paths);
+    const nonLoop = deduped.filter((p) => p.start.type !== 'LOOP' && p.end.type !== 'LOOP');
+    return nonLoop.length > 0 ? nonLoop : deduped;
   };
 
   const tracePath = (coreId: number): TracePath | null => {
@@ -2571,12 +2705,36 @@ function buildLocalGraph(db: DemoDb) {
     const b = walkBranchesFromCore(coreId, 'B', { allowBranches: false })[0];
     if (!a || !b) return null;
     const mainHops = [...reverseHops(a.hops), ...b.hops.slice(1)];
-    const mainPath = buildPath(mainHops, a.terminal, b.terminal);
-    const mainKey = canonicalPathKey(mainPath);
+    const rawMain = buildPath(mainHops, a.terminal, b.terminal);
 
     const allThrough = traceAllPathsThroughCore(coreId);
-    const branchPaths = allThrough.filter((p) => canonicalPathKey(p) !== mainKey);
-    return branchPaths.length > 0 ? { ...mainPath, branchPaths } : mainPath;
+    const nonLoopThrough = allThrough.filter(
+      (p) => p.start.type !== 'LOOP' && p.end.type !== 'LOOP',
+    );
+    const rawMainIsSuboptimal =
+      rawMain.start.type === 'LOOP' ||
+      rawMain.end.type === 'LOOP' ||
+      ((!isOperationalEndpoint(rawMain.start) || !isOperationalEndpoint(rawMain.end)) &&
+        nonLoopThrough.some(
+          (p) => isOperationalEndpoint(p.start) && isOperationalEndpoint(p.end),
+        ));
+
+    let chosenMain = rawMain;
+    if (rawMainIsSuboptimal && nonLoopThrough.length > 0) {
+      const ranked = [...nonLoopThrough].sort((p1, p2) => {
+        const op1 = isOperationalEndpoint(p1.start) && isOperationalEndpoint(p1.end) ? 1 : 0;
+        const op2 = isOperationalEndpoint(p2.start) && isOperationalEndpoint(p2.end) ? 1 : 0;
+        if (op1 !== op2) return op2 - op1;
+        if (p1.summary.inUse !== p2.summary.inUse) return p1.summary.inUse ? -1 : 1;
+        return p1.summary.hopCount - p2.summary.hopCount;
+      });
+      chosenMain = ranked[0];
+    }
+
+    const mainKey = canonicalPathKey(chosenMain);
+    const remainingSource = nonLoopThrough.length > 0 ? nonLoopThrough : allThrough;
+    const branchPaths = remainingSource.filter((p) => canonicalPathKey(p) !== mainKey);
+    return branchPaths.length > 0 ? { ...chosenMain, branchPaths } : chosenMain;
   };
 
   const traceBetweenSites = (fromSiteId: number, toSiteId: number) => {
@@ -2600,11 +2758,13 @@ function buildLocalGraph(db: DemoDb) {
             matchedPaths.push(buildPath(h.hops, startTerminal, h.terminal));
           }
         } else {
+          const rawMainWalk = walkBranchesFromCore(core.id, direction, {
+            allowBranches: false,
+            targetSiteId: toSiteId,
+          })[0];
+          const nonCycleWalk = walks.find((w) => !w.isCycle);
           const mainWalk =
-            walkBranchesFromCore(core.id, direction, {
-              allowBranches: false,
-              targetSiteId: toSiteId,
-            })[0] ?? walks[0];
+            rawMainWalk && !rawMainWalk.isCycle ? rawMainWalk : (nonCycleWalk ?? rawMainWalk ?? walks[0]);
           if (mainWalk) {
             const key = `${mainWalk.terminal.type}:${mainWalk.terminal.location?.type ?? '-'}:${mainWalk.terminal.location?.id ?? '-'}:${mainWalk.terminal.message ?? ''}`;
             const entry = others.get(key);
@@ -2620,17 +2780,21 @@ function buildLocalGraph(db: DemoDb) {
       const atLoc = resolveClosureOrSite(splice.closureId);
       if (!atLoc) continue;
       const startViaSplice = makeSpliceInfo(splice, atLoc, branch);
-      const candidateCoreIds = [splice.coreAId, splice.coreBId].filter(
+      const primaryCoreIds = [splice.coreAId, splice.coreBId].filter(
         (cid): cid is number => cid != null,
       );
+      const branchCoreIds = (splice.branches ?? [])
+        .filter((b) => b.targetKind === 'CABLE' && b.targetCoreId != null)
+        .map((b) => b.targetCoreId as number);
 
-      for (const cid of candidateCoreIds) {
+      let foundForSplice = false;
+      const walkFromCandidate = (cid: number) => {
         const core = coreById.get(cid);
         const cable = core ? cableById.get(core.cableId) : undefined;
         const atClosure = cable?.ends.find(
           (e) => e.siteId === splice.closureId || e.closureId === splice.closureId,
         );
-        if (!cable || !atClosure) continue;
+        if (!cable || !atClosure) return;
         const walks = walkBranchesFromCore(cid, opposite(atClosure.endLabel), {
           allowBranches: true,
           targetSiteId: toSiteId,
@@ -2640,7 +2804,17 @@ function buildLocalGraph(db: DemoDb) {
         for (const h of walks) {
           if (!h.isCycle && h.terminal.type === 'SITE' && h.terminal.location?.id === toSiteId) {
             matchedPaths.push(buildPath(h.hops, startTerminal, h.terminal));
+            foundForSplice = true;
           }
+        }
+      };
+
+      for (const cid of primaryCoreIds) {
+        walkFromCandidate(cid);
+      }
+      if (branch === null || !foundForSplice) {
+        for (const cid of branchCoreIds) {
+          if (!primaryCoreIds.includes(cid)) walkFromCandidate(cid);
         }
       }
     }
@@ -2688,28 +2862,42 @@ function buildLocalGraph(db: DemoDb) {
       viaSplice: makeSpliceInfo(splice, atLoc, branch),
     };
 
-    const candidateCoreIds = [splice.coreAId, splice.coreBId].filter(
+    const primaryCoreIds = [splice.coreAId, splice.coreBId].filter(
       (cid): cid is number => cid != null,
     );
+    const branchCoreIds = (splice.branches ?? [])
+      .filter((b) => b.targetKind === 'CABLE' && b.targetCoreId != null)
+      .map((b) => b.targetCoreId as number);
 
-    const collected: TracePath[] = [];
-    for (const cid of candidateCoreIds) {
+    const collectedNonCycle: TracePath[] = [];
+    const collectedCycle: TracePath[] = [];
+    const collectFromCore = (cid: number) => {
       const core = coreById.get(cid);
       const cable = core ? cableById.get(core.cableId) : undefined;
       const atClosure = cable?.ends.find(
         (e) => e.siteId === splice.closureId || e.closureId === splice.closureId,
       );
-      if (!cable || !atClosure) continue;
+      if (!cable || !atClosure) return;
       const walks = walkBranchesFromCore(cid, opposite(atClosure.endLabel), {
         allowBranches: true,
         initialVisitedLocKeys: new Set([`SITE:${targetSiteId}`, locKey(atLoc)]),
       });
-      const nonCycle = walks.filter((w) => !w.isCycle);
-      for (const w of nonCycle.length > 0 ? nonCycle : walks) {
-        collected.push(buildPath(reverseHops(w.hops), w.terminal, endTerminal));
+      for (const w of walks) {
+        const built = buildPath(reverseHops(w.hops), w.terminal, endTerminal);
+        if (w.isCycle) collectedCycle.push(built);
+        else collectedNonCycle.push(built);
+      }
+    };
+
+    for (const cid of primaryCoreIds) {
+      collectFromCore(cid);
+    }
+    if (branch === null || collectedNonCycle.length === 0) {
+      for (const cid of branchCoreIds) {
+        if (!primaryCoreIds.includes(cid)) collectFromCore(cid);
       }
     }
-    return collected;
+    return collectedNonCycle.length > 0 ? collectedNonCycle : collectedCycle;
   };
 
   return {
